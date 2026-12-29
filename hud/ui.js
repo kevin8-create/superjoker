@@ -3,20 +3,17 @@
   "use strict";
 
   var WORLD = [
-    { cityZh: "东京", cityEn: "Tokyo", en: "JAPAN", tz: "Asia/Tokyo" },
-    { cityZh: "伦敦", cityEn: "London", en: "UK", tz: "Europe/London" },
-    { cityZh: "纽约", cityEn: "New York", en: "USA", tz: "America/New_York" }
+    { cityZh: "东京", cityEn: "Tokyo", en: "JAPAN", zh: "日本", tz: "Asia/Tokyo" },
+    { cityZh: "伦敦", cityEn: "London", en: "UK", zh: "英国", tz: "Europe/London" },
+    { cityZh: "纽约", cityEn: "New York", en: "USA", zh: "美国", tz: "America/New_York" }
   ];
-  var CITY_LABEL = {
-    南京: { zh: "南京", en: "Nanjing" },
-    苏州: { zh: "苏州", en: "Suzhou" },
-    上海: { zh: "上海", en: "Shanghai" },
-    北京: { zh: "北京", en: "Beijing" },
-    Nanjing: { zh: "南京", en: "Nanjing" },
-    Suzhou: { zh: "苏州", en: "Suzhou" },
-    Shanghai: { zh: "上海", en: "Shanghai" },
-    Beijing: { zh: "北京", en: "Beijing" }
-  };
+  // Match the built-in weather locations, including mixed-case English names.
+  var CITIES = [
+    { zh: "南京", en: "Nanjing", coords: [32.0603, 118.7969] },
+    { zh: "苏州", en: "Suzhou", coords: [31.2989, 120.5853] },
+    { zh: "上海", en: "Shanghai", coords: [31.2304, 121.4737] },
+    { zh: "北京", en: "Beijing", coords: [39.9042, 116.4074] }
+  ];
   var SKIN_EN = ["Stardust gold", "Mist pink", "Jade gold", "Titanium gray", "Aurora green"];
 
   var state = {
@@ -49,11 +46,42 @@
     return window.sjLangCode ? window.sjLangCode() : "zh";
   }
 
+  function cityInfo(value) {
+    var raw = String(value || "").trim().toLowerCase();
+    return CITIES.find(function (item) {
+      return item.zh === raw || item.en.toLowerCase() === raw;
+    });
+  }
+
   function cityName(value) {
-    var raw = String(value || "");
-    var item = CITY_LABEL[raw] || CITY_LABEL[raw.toLowerCase()];
-    if (!item) return raw;
-    return lang() === "en" ? item.en : item.zh;
+    var item = cityInfo(value);
+    return item ? item[lang()] : String(value || "");
+  }
+
+  function cityCoords(value, current) {
+    var item = cityInfo(value);
+    if (current && Number.isFinite(current.lat) && Number.isFinite(current.lon) &&
+        cityName(current.city).toLowerCase() === cityName(value).toLowerCase()) {
+      return [current.lat, current.lon];
+    }
+    return item ? item.coords : null;
+  }
+
+  function formatCoords(pair) {
+    if (!pair) return "--";
+    var lat = pair[0];
+    var lon = pair[1];
+    return Math.abs(lat).toFixed(2) + "° " + (lat >= 0 ? "N" : "S") + "  " + Math.abs(lon).toFixed(2) + "° " + (lon >= 0 ? "E" : "W");
+  }
+
+  function stateKicker(code) {
+    var key = String(code || "standby").toLowerCase();
+    if (lang() === "en") return key.toUpperCase();
+    return T(key) || T("standby");
+  }
+
+  function worldTag(row) {
+    return lang() === "en" ? row.en : row.zh || T("localShort");
   }
 
   function weatherDesc(w) {
@@ -275,7 +303,7 @@
       '<div class="map" data-sj="map" title="' +
       esc(T("mapOpen")) +
       '"><canvas id="map" width="945" height="447"></canvas><div class="pin" data-sj="coords">--</div></div><div class="track"><span data-sj="map-city">--</span><small>' +
-      esc(T("map")) +
+      esc(lang() === "en" ? T("map") : T("mapShort")) +
       "</small></div>"
     );
   }
@@ -341,7 +369,9 @@
           "agenda"
         ) +
         sectionHtml("map", T("map"), T("mapShort"), mapBlock(), "map") +
-        '</aside><div class="bottom"><div class="caption"><small data-sj="caption-kicker">STANDBY</small><span data-sj="caption">' +
+        '</aside><div class="bottom"><div class="caption"><small data-sj="caption-kicker">' +
+        esc(stateKicker("standby")) +
+        '</small><span data-sj="caption">' +
         esc(greeting()) +
         '</span><div class="sj-hint" id="sj-inline-hint" hidden></div></div>' +
         micbarHtml(false) +
@@ -363,11 +393,15 @@
         esc(nowParts().hm) +
         "</span>　·　" +
         esc(T("voicePage")) +
-        '</div><div class="bottom"><div class="caption"><small data-sj="voice-kicker">VOICE</small><span data-sj="voice-caption">' +
+        '</div><div class="bottom"><div class="caption"><small data-sj="voice-kicker">' +
+        esc(T("voicePage")) +
+        '</small><span data-sj="voice-caption">' +
         esc(T("waiting")) +
         '</span></div><div class="sj-voice-live" data-sj="voice-live"></div>' +
         micbarHtml(false) +
-        '<div class="call"><span class="mono" data-sj="voice-state">OFF</span><canvas id="listening" width="350" height="68" style="width:175px"></canvas><button class="mic sj-mic" type="button" data-sj="mic">' +
+        '<div class="call"><span class="mono" data-sj="voice-state">' +
+        esc(stateKicker("off")) +
+        '</span><canvas id="listening" width="350" height="68" style="width:175px"></canvas><button class="mic sj-mic" type="button" data-sj="mic">' +
         ic("phone", 20) +
         "</button></div></div>";
     }
@@ -382,7 +416,7 @@
           "pin",
           T("location"),
           T("locationShort"),
-          '<div class="row"><span class="large" data-sj="city">--</span><small data-sj="city-en">NANJING</small></div><div class="date" data-sj="coords-line">--</div>'
+          '<div class="row"><span class="large" data-sj="city">--</span><small data-sj="city-en">--</small></div><div class="date" data-sj="coords-line">--</div>'
         ) +
         sectionHtml(
           "weather",
@@ -403,7 +437,9 @@
             esc(T("sunset")) +
             '</small><p class="num" data-sj="sunset">--:--</p></div></div><canvas id="sun" width="630" height="145" class="chart"></canvas><div class="times"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>'
         ) +
-        '</aside><div class="bottom"><div class="caption"><small>EARTH</small><span data-sj="earth-caption">' +
+        '</aside><div class="bottom"><div class="caption"><small>' +
+        esc(T("earthKicker")) +
+        '</small><span data-sj="earth-caption">' +
         esc(T("earthCap")) +
         "</span></div>" +
         micbarHtml(false) +
@@ -664,9 +700,9 @@
     var net = (snap().system || {}).net;
     var rows = [
       ["spark", T("engine"), "DeepSeek", snap().hasKey ? model : T("unbound"), "chat"],
-      ["wave", T("voice"), "Voice", voiceLabel(v.state || "off"), "voice"],
+      ["wave", T("voice"), T("voiceShort"), voiceLabel(v.state || "off"), "voice"],
       ["mem", T("memories"), T("memoryShort"), mem + " " + (lang() === "en" && mem === 1 ? T("item") : T("items")), "memory"],
-      ["cpu", T("net"), "NET", net == null ? "--" : net + " MB/s", ""]
+      ["cpu", T("net"), T("netShort"), net == null ? "--" : net + " MB/s", ""]
     ];
     box.innerHTML = rows
       .map(function (row) {
@@ -745,8 +781,9 @@
   function renderWorld() {
     var box = $('[data-sj="world"]');
     if (!box) return;
-    var local = cityName(settings().city || "南京");
-    var rows = [{ cityZh: local, cityEn: local, en: "LOCAL", tz: Intl.DateTimeFormat().resolvedOptions().timeZone }].concat(WORLD);
+    var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    var local = zone === "Asia/Shanghai" && cityInfo(settings().city) ? cityName(settings().city) : T("localClock");
+    var rows = [{ cityZh: local, cityEn: local, en: "LOCAL", zh: T("localShort"), tz: Intl.DateTimeFormat().resolvedOptions().timeZone }].concat(WORLD);
     box.innerHTML = rows
       .map(function (row) {
         var name = lang() === "en" ? row.cityEn : row.cityZh;
@@ -756,7 +793,7 @@
           '</div><div class="name">' +
           esc(name) +
           "<br><small>" +
-          esc(row.en) +
+          esc(worldTag(row)) +
           '</small></div><span class="tail">' +
           esc(clockIn(row.tz)) +
           "</span></div>"
@@ -790,8 +827,9 @@
     });
 
     var weatherCity = cityName((w && w.city) || settings().city || "");
-    setText('[data-sj="city"]', lang() === "en" ? "Nanjing" : "南京");
-    setText('[data-sj="city-en"]', "NANJING");
+    var setCity = settings().city || (w && w.city) || "南京";
+    setText('[data-sj="city"]', cityName(setCity) || "--");
+    setText('[data-sj="city-en"]', T("cityTag"));
     setText('[data-sj="map-city"]', (lang() === "en" ? "Nanjing" : "南京") + " → " + (lang() === "en" ? "World cities" : "全球城市"));
     setText(
       '[data-sj="weather-city"]',
@@ -810,12 +848,9 @@
     setText('[data-sj="sunrise"]', (w && w.sunrise) || "--:--");
     setText('[data-sj="sunset"]', (w && w.sunset) || "--:--");
 
-    var coords =
-      w && typeof w.lat === "number" && typeof w.lon === "number"
-        ? Math.abs(w.lat).toFixed(2) + "° " + (w.lat >= 0 ? "N" : "S") + "  " + Math.abs(w.lon).toFixed(2) + "° " + (w.lon >= 0 ? "E" : "W")
-        : "32.06° N  118.80° E";
-    setText('[data-sj="coords"]', coords);
-    setText('[data-sj="coords-line"]', "32.06° N  118.80° E");
+    var coords = formatCoords(cityCoords(setCity, w));
+    setText('[data-sj="coords"]', formatCoords(cityInfo('Nanjing').coords));
+    setText('[data-sj="coords-line"]', coords);
 
     setText('[data-sj="cpu"]', "CPU " + (sys.cpu == null ? "--" : sys.cpu + "%"));
     setText('[data-sj="ram"]', "RAM " + (sys.memory == null ? "--" : sys.memory + "%"));
@@ -845,23 +880,26 @@
     renderWorld();
 
     var caption = greeting();
-    var kicker = "STANDBY";
+    var kicker = stateKicker("standby");
     if (data.error) {
       caption = data.error;
-      kicker = "ERROR";
+      kicker = stateKicker("error");
     } else if (data.busy) {
       caption = T("thinking");
-      kicker = "THINKING";
+      kicker = stateKicker("thinking");
     } else if (v.state && v.state !== "off") {
       caption = v.message || voiceLabel(v.state) || caption;
-      kicker = String(v.state || "").toUpperCase();
+      kicker = stateKicker(v.state);
     }
     setText('[data-sj="caption"]', caption);
     setText('[data-sj="caption-kicker"]', kicker);
-    setText('[data-sj="voice-caption"]', v.message || voiceLabel(v.state) || T("waiting"));
-    setText('[data-sj="voice-kicker"]', String(v.state || "off").toUpperCase());
-    setText('[data-sj="voice-state"]', String(v.state || "off").toUpperCase());
-    setText('[data-sj="voice-live"]', data.busy ? data.partial || "" : v.message || "");
+    var voiceState = v.state || "off";
+    var voiceCaption = voiceState === "off" ? T("wake") : voiceLabel(voiceState);
+    setText('[data-sj="voice-caption"]', voiceCaption);
+    setText('[data-sj="voice-kicker"]', T("voiceShort"));
+    setText('[data-sj="voice-state"]', stateKicker(voiceState));
+    var live = data.busy ? data.partial || "" : v.message || "";
+    setText('[data-sj="voice-live"]', live === voiceCaption ? "" : live);
     setText('[data-sj="mini-say"]', widgetStatus(data, v));
     setText('[data-sj="mini-fine"]', "");
     var next = todayTasks().filter(function (item) {
