@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+  <defs>
+    <linearGradient id="a-front" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#b7dde2" stop-opacity="0.32"/>
+      <stop offset="0.28" stop-color="#f4fbfc"/>
+      <stop offset="0.74" stop-color="#f8fdfe"/>
+      <stop offset="1" stop-color="#9ecfd6" stop-opacity="0.34"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#07090d"/>
+  <g fill="none" stroke="#9ec4cb" stroke-opacity="0.5" stroke-width="2.1" stroke-linecap="round">
+    <path d="M11.6 31.0 A20.4 6.1 0 0 1 52.4 31.0"/>
+    <g transform="rotate(66 32 32)"><path d="M12.4 31.2 A19.6 5.8 0 0 1 51.6 31.2"/></g>
+    <g transform="rotate(-66 32 32)"><path d="M12.4 31.2 A19.6 5.8 0 0 1 51.6 31.2"/></g>
+  </g>
+  <circle cx="32" cy="32" r="4.55" fill="#f4f9fb"/>
+  <g fill="none" stroke="url(#a-front)" stroke-width="2.8" stroke-linecap="round">
+    <path d="M52.8 32.9 A20.8 6.4 0 0 1 11.2 32.9"/>
+    <g transform="rotate(66 32 32)"><path d="M52.0 32.8 A20.0 6.1 0 0 1 12.0 32.8"/></g>
+    <g transform="rotate(-66 32 32)"><path d="M52.0 32.8 A20.0 6.1 0 0 1 12.0 32.8"/></g>
+  </g>
+  <path d="M39.4 37.4 A20.8 6.4 0 0 1 47.2 34.3" fill="none" stroke="#e2c480" stroke-width="2.8" stroke-linecap="round"/>
+</svg>

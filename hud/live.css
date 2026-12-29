@@ -1,0 +1,37 @@
+#sj-drag{position:absolute;top:0;left:0;right:176px;height:16px;z-index:28}
+#winbar{position:absolute;top:24px;right:14px;height:28px;z-index:34;display:flex;justify-content:flex-end;align-items:center;gap:6px;padding:0}
+#winbar .sj-win{width:28px;height:22px;border:1px solid var(--line);border-radius:6px;background:#0005;color:var(--lite);cursor:pointer}
+#sj-lang{position:absolute;top:26px;right:118px;z-index:34;min-width:36px;height:24px;border:1px solid var(--line);border-radius:8px;background:var(--shade);color:var(--lite);cursor:pointer}
+#sj-mapdlg{position:absolute;inset:88px 56px 56px;z-index:26;display:none;flex-direction:column;background:#050b12ee;border:1px solid var(--line);border-radius:18px;padding:16px}
+#sj-mapdlg.open{display:flex}
+#sj-mapdlg canvas{width:100%;height:auto;max-height:calc(100% - 48px);object-fit:contain;background:#04080e}
+#sj-remind{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:27;display:none;gap:12px;align-items:center;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--shade)}
+#sj-remind.open{display:flex}
+#main{pointer-events:none}
+#main > *{pointer-events:auto}
+#planet{cursor:grab;pointer-events:auto;z-index:2}
+.sj-earth-drag{cursor:grabbing}
+header{margin-left:44px;margin-right:168px;z-index:30}
+header nav{z-index:33;left:calc(50% + 62px)}
+header .sj-gear,header .iconbar{position:relative;z-index:33}
+body.widget #sj-drag{right:148px;height:14px}
+body.widget #sj-lang{top:8px;right:108px}
+body.widget #winbar{top:8px;right:8px}
+body.widget .desk{display:none}
+body.widget #cosmos,body.widget #rings{display:none}
+body.widget .mini{left:0;right:0;top:0;bottom:0;width:auto;height:auto;border-radius:0;padding:38px 16px 12px;background:linear-gradient(180deg,#101820,#070d14)}
+body.widget .mini canvas{width:290px;height:290px;margin:2px auto 0}
+body.widget .mini .say{font-size:18px;margin-top:2px}
+body.widget .mini .fine{display:none}
+body.widget .mini .say{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 8px}
+body.widget .mini .micbar{height:46px;margin-top:8px}
+body.widget .mini .track{margin-top:8px;padding-top:8px}
+body.widget .sj-add{margin-top:8px;width:100%}
+body.widget .mini-tools{display:flex;gap:8px;align-items:center}
+body.widget .sj-chat,body.widget .sj-drawer,body.widget .sj-panel{left:8px;right:8px;top:40px;width:auto;height:498px;max-height:498px;z-index:36}
+body.widget .sj-head{flex:none}
+body.widget .sj-close{flex:none}
+
+.sj-notice{margin:0;border-top:1px solid var(--edge,#28404d);padding:10px 0}
+.sj-body>*{flex-shrink:0}
+.sj-field input,.sj-field select{min-width:0;max-width:100%}

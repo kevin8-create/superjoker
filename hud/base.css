@@ -1,0 +1,13 @@
+
+html{background:#03060c}#stage{inset:50% auto auto 50%;width:1600px;height:1000px;transform-origin:50% 50%;overflow:hidden}
+#cosmos,#rings{width:1600px;height:1000px}#main{position:absolute;inset:0}
+#art,#halo{position:absolute;left:415px;top:6px;width:770px;height:770px;mix-blend-mode:screen;pointer-events:none}
+#halo{filter:blur(9px) brightness(1.42);opacity:.92}
+.focus #halo,.focus #art{width:815px;height:815px;left:392px;top:-19px}
+#planet{display:none;position:absolute;width:680px;height:680px;left:460px;top:46px}
+.earth #planet{display:block}.earth #art,.earth #halo,.widget #art,.widget #halo{visibility:hidden}
+[data-scene],[data-color],[data-full],[data-voice]{cursor:pointer}
+[data-scene]:hover,[data-full]:hover{color:var(--a)}
+[data-color]:hover{box-shadow:0 0 10px var(--dot)}
+#err{position:absolute;top:50%;width:100%;text-align:center;color:#fff}
+

@@ -1,0 +1,28 @@
+body #art,body #halo{left:376px;top:-14px;width:848px;height:848px}body #halo{filter:blur(12px) brightness(1.52);opacity:.85}
+body.focus #art,body.focus #halo{width:935px;height:935px;left:332.5px;top:-39px}
+body #art,body #halo{mask-image:linear-gradient(to bottom,transparent 8%,#000 17%,#000 82%,transparent 93%)}
+body{--line:color-mix(in srgb,var(--b) 16%,transparent);--muted:#91a8b4;--ink:#e1edf1;--lite:color-mix(in srgb,var(--a) 63%,white)}
+header{height:76px;margin:0 44px;border-bottom-color:color-mix(in srgb,var(--b) 12%, transparent)}
+.brand{gap:10px;font-size:21px;letter-spacing:1.55px}
+.brand svg{filter:drop-shadow(0 0 8px var(--faint))}
+nav{gap:44px}nav .on{background:none;border-width:1px}nav div{font-size:15px}
+.swatches span{width:11px;height:11px}
+.heroTime,.num,.weather .big,.large,.control span{font-family:Sa,'Segoe UI','Microsoft Yahei UI';font-variant-numeric:tabular-nums;font-weight:400}
+.date{color:#a6bbc5;margin-top:8px;font-size:14px}.heroTime{font-size:49px;letter-spacing:2px;color:var(--lite)}
+.heroTime:after{content:"";height:5px;width:5px;border-radius:5px;display:inline-block;background:var(--a);margin-left:12px;box-shadow:0 0 15px var(--a);vertical-align:8px}
+aside{top:114px;height:746px;width:316px}aside.left{left:46px}aside.right{right:46px}
+.headline{padding-bottom:11px;margin:0 0 14px}.headline:after{width:24px;height:1px}
+.label{font-size:17px;letter-spacing:1.5px;font-weight:500}.label svg{width:19px}
+.agent{height:54px}.agent .sign{background:radial-gradient(ellipse, var(--faint),transparent);height:37px;width:37px;box-shadow:inset 0 0 12px var(--faint);border-color:color-mix(in srgb,var(--a) 32%,transparent)}
+.agent .name{font-size:15px}.agent .name small{font-size:10px;margin-top:2px}.agent .tail{color:var(--lite)}
+.num{font-size:33px}.meter{height:4px;margin:10px 0 15px;gap:3px}.meter i{height:4px;transform:none;border-radius:2px}
+.weather .big{font-size:43px;line-height:1.1}.weather .big sup{font-size:20px}
+.agenda div{font-size:15px}.agenda div small{font-family:Sa;font-size:15px}
+.bottom{width:662px;left:469px;bottom:48px}.caption{font-size:23px;color:#eef7f9;letter-spacing:1.5px}
+.caption small{font-size:11px;letter-spacing:5px}.micbar{height:60px;margin-top:24px;border-color:color-mix(in srgb,var(--a) 27%,transparent);background:linear-gradient(130deg,#b9e2fa0a,#86cdff03),var(--shade);font-size:15px;border-radius:18px}
+.micbar .mic{width:40px;height:40px;border-radius:12px;box-shadow:0 0 17px var(--faint)}
+.micbar .mic svg{width:20px}.subtitle{margin-top:17px}.subtitle span{color:#9fb3be}.subtitle svg{width:15px;height:15px}
+.foot{bottom:19px;font:11px Mono,'Microsoft Yahei UI';letter-spacing:1px}.map{height:149px;border-radius:4px;background:#040c12}.map>.pin{display:none}.track{font-size:14px;margin-top:9px;letter-spacing:1px}
+.focus .bottom{bottom:47px}.focus .control{top:114px}.focus .call{margin-top:23px}.focus .foot{color:var(--muted)}
+.earth #planet{width:722px;height:722px;left:439px;top:48px}.earth .num{font-size:27px}.earth .bottom{bottom:50px}
+body.widget #art,body.widget #halo{visibility:hidden}.mini .micbar{border-radius:15px}
