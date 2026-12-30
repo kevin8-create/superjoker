@@ -3,7 +3,7 @@
 
 <p align="center">A bilingual Windows desktop assistant with a voice-reactive Möbius orb.</p>
 
-[中文说明](README.zh-CN.md) · [Download for Windows x64](https://github.com/kevin8-create/superjoker/releases/latest) · [Watch the demo](https://github.com/kevin8-create/superjoker/releases/download/v1.0.0/demo.mp4) · [How we made it](docs/Story.md)
+[中文说明](README.zh-CN.md) · [Download for Windows x64](https://raw.githubusercontent.com/kevin8-create/superjoker/2e1c3644c3dd595321242e4d2f8ea88dea65ac1f/v1.0.0/superjoker-Setup-x64.exe) · [20-second demo](https://raw.githubusercontent.com/kevin8-create/superjoker/2e1c3644c3dd595321242e4d2f8ea88dea65ac1f/v1.0.0/demo.mp4) · [How we made it](docs/Story.md)
 
 ![Gold-white console with three particle rings, a forecast, an agenda and a map](docs/dashboard.png)
 
@@ -17,7 +17,7 @@ Three particle rings move around a gold-white sphere. They respond to your voice
 
 ## Get started
 
-1. Download **superjoker-Setup-x64.exe** from [Releases](https://github.com/kevin8-create/superjoker/releases/latest). The unsigned installer needs Windows x64 and [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). Compare `Get-FileHash .\superjoker-Setup-x64.exe` with `SHA256SUMS.txt` before installing.
+1. Download [**superjoker-Setup-x64.exe**](https://raw.githubusercontent.com/kevin8-create/superjoker/2e1c3644c3dd595321242e4d2f8ea88dea65ac1f/v1.0.0/superjoker-Setup-x64.exe) from [Releases](https://github.com/kevin8-create/superjoker/releases/latest). The unsigned installer needs Windows x64 and [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). Compare `Get-FileHash .\superjoker-Setup-x64.exe` with [SHA256SUMS.txt](https://raw.githubusercontent.com/kevin8-create/superjoker/2e1c3644c3dd595321242e4d2f8ea88dea65ac1f/v1.0.0/SHA256SUMS.txt) before installing.
 2. Open **superjoker** or **superjoker widget**. Click **EN** or **ZH** to switch the entire interface. Type `what time is it?` or `today's agenda`. These commands work without an API key.
 3. For open-ended chat, save your own [DeepSeek API key](https://platform.deepseek.com/api_keys) in Settings. The default model is `deepseek-flash`. You can also choose `deepseek-v4-pro`. API charges may apply.
 4. For voice, click the microphone and confirm the optional model download of about 238 MB. Say **Hey superjoker**, then ask a question in English or Chinese. The conversation stays active for about 25 seconds after an exchange, then returns to wake listening. Click the microphone again to stop listening. Install the appropriate Windows voice for spoken replies.

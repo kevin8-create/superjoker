@@ -3,7 +3,7 @@
 
 <p align="center">让声音带动三条莫比乌斯环的 Windows 中英双语桌面助手。</p>
 
-[English](README.md) · [下载 Windows x64 版](https://github.com/kevin8-create/superjoker/releases/latest) · [观看演示](https://github.com/kevin8-create/superjoker/releases/download/v1.0.0/demo.mp4) · [设计过程](docs/Story.md)
+[English](README.md) · [下载 Windows x64 版](https://raw.githubusercontent.com/kevin8-create/superjoker/2e1c3644c3dd595321242e4d2f8ea88dea65ac1f/v1.0.0/superjoker-Setup-x64.exe) · [20 秒演示视频](https://raw.githubusercontent.com/kevin8-create/superjoker/2e1c3644c3dd595321242e4d2f8ea88dea65ac1f/v1.0.0/demo.mp4) · [设计过程](docs/Story.md)
 
 ![金白主界面，中央为粒子球与三条莫比乌斯环，右侧有天气、日程和世界地图](docs/dashboard.png)
 
@@ -17,7 +17,7 @@
 
 ## 第一次使用
 
-1. 在[发布页](https://github.com/kevin8-create/superjoker/releases/latest)下载 **superjoker-Setup-x64.exe**。需要 Windows x64 和 [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。本版未做代码签名，安装前可运行 `Get-FileHash .\superjoker-Setup-x64.exe`，对照发布页里的 `SHA256SUMS.txt` 校验。
+1. 从[发布页](https://github.com/kevin8-create/superjoker/releases/latest)或此处下载 [**superjoker-Setup-x64.exe**](https://raw.githubusercontent.com/kevin8-create/superjoker/2e1c3644c3dd595321242e4d2f8ea88dea65ac1f/v1.0.0/superjoker-Setup-x64.exe)。需要 Windows x64 和 [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)。本版未做代码签名，安装前可运行 `Get-FileHash .\superjoker-Setup-x64.exe`，对照发布页里的 [SHA256SUMS.txt](https://raw.githubusercontent.com/kevin8-create/superjoker/2e1c3644c3dd595321242e4d2f8ea88dea65ac1f/v1.0.0/SHA256SUMS.txt) 校验。
 2. 打开桌面的 **superjoker** 或 **superjoker widget**。点 **EN** 或 **ZH** 即可切换整个界面的语言。先输入「现在几点了」或「今天有什么安排」，这两条指令无需 API 密钥。
 3. 想自由对话，在设置中保存自己的 [DeepSeek API 密钥](https://platform.deepseek.com/api_keys)。默认使用 `deepseek-flash`，可选 `deepseek-v4-pro`。API 可能产生费用。
 4. 需要语音时，点击麦克风，确认下载约 238 MB 的可选本地模型。说 **Hey superjoker**，接着用中文或英语提问。每轮交流后有约 25 秒可以继续说，超时后回到等待唤醒状态。再次点击麦克风即可关闭监听。语音朗读需要 Windows 安装对应语言的语音包。
