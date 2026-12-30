@@ -12,8 +12,9 @@ from brain import reply, test_key
 from services import RuntimeServices, StoreView
 from store import Store
 from voice import Voice
+from speaker import Narrator, STYLES
 
-from tools import fetch_models
+from tools import fetch_models, fetch_speaker, fetch_keyword
 
 APP_DIR = Path(__file__).resolve().parent
 HUD_DIR = APP_DIR / "hud"
@@ -52,10 +53,20 @@ class JsApi:
 
     def voice_level(self):
         voice = self.__host.voice_engine.snapshot()
-        return {field: voice[field] for field in ("enabled", "level", "state")}
+        return {field: voice[field] for field in ("enabled", "level", "outputLevel", "state", "message")}
+
+    def wake_now(self):
+        with self.__host._lock:
+            return {"ok": not self.__host._busy and self.__host.voice_engine.wake_now()}
 
     def prepare_voice(self):
         return self.__host.prepare_voice()
+
+    def prepare_speaker(self):
+        return self.__host.prepare_speaker()
+
+    def prepare_keyword(self):
+        return self.__host.prepare_keyword()
 
     def widget(self, enabled):
         return self.__host.widget(enabled)
@@ -87,15 +98,24 @@ class AppHost:
         self._stop = threading.Event()
         self._worker: threading.Thread | None = None
         self._normal_geom = (1280, 800, 0, 0)
+        self._widget_guard = threading.Lock()
         self._fullscreen = False
         self._closing = threading.Event()
         self._model_progress = None
+        self._speaker_progress = None
+        self._keyword_progress = None
+        self._keyword_ready = fetch_keyword.MODEL.ready(fetch_keyword.directory(MODELS_DIR), full=True)
+        self._narrator = Narrator()
+        self._speaker_ready = fetch_speaker.ready(self._narrator.folder)
         self._models_verified = False
         self._sync_voice(self.store.snapshot()["settings"])
 
     def _sync_voice(self, settings):
         self.voice_engine.lang = settings.get("lang", "zh")
         self.voice_engine.speak_enabled = bool(settings.get("speak", True))
+        choice = settings.get("voiceStyle", "butler")
+        self.voice_engine.voice_style = choice if choice in STYLES else "system"
+        self.voice_engine.narrator = self._narrator if self._speaker_ready else None
 
     def start_background(self) -> None:
         self.services.start()
@@ -108,6 +128,10 @@ class AppHost:
         self._sync_voice(base["settings"])
         base["modelReady"] = self._models_verified or fetch_models.ready(MODELS_DIR)
         base["modelProgress"] = self._model_progress
+        base["speakerProgress"] = self._speaker_progress
+        base["voicePackReady"] = self._speaker_ready
+        base["keywordProgress"] = self._keyword_progress
+        base["keywordReady"] = self._keyword_ready
         base["fullscreen"] = self._fullscreen
         with self._lock:
             busy = self._busy
@@ -129,9 +153,10 @@ class AppHost:
                 self.interrupt()
                 with self._lock:
                     self._last_reply = self._partial = self._error = ""
+            old_city = self.store.snapshot()["settings"].get("city") if action == "settings" else None
             result = self.store.change(str(action), data or {})
             self._sync_voice(result["settings"])
-            if str(action) == "settings" and isinstance(data, dict) and "city" in data:
+            if action == "settings" and old_city != result["settings"].get("city"):
                 threading.Thread(target=self.services.refresh_weather, daemon=True).start()
             return {"ok": True}
         except Exception as exc:
@@ -188,6 +213,42 @@ class AppHost:
         finally:
             self._model_progress = None
 
+    def prepare_speaker(self):
+        """Download only on explicit request. Do not enable capture or play sounds."""
+        with self._lock:
+            if self._speaker_progress is not None:
+                return {"ok": False, "error": "busy"}
+            self._speaker_progress = 0
+        try:
+            fetch_speaker.install(self._narrator.folder,
+                                  lambda pct: setattr(self, "_speaker_progress", pct),
+                                  self._closing.is_set)
+            self._speaker_ready = fetch_speaker.ready(self._narrator.folder, full=True)
+            self._sync_voice(self.store.snapshot()["settings"])
+            return {"ok": self._speaker_ready}
+        except Exception:
+            return {"ok": False, "error": "download"}
+        finally:
+            self._speaker_progress = None
+
+    def prepare_keyword(self):
+        with self._lock:
+            if self._keyword_progress is not None:
+                return {"ok": False, "error": "busy"}
+            self._keyword_progress = 0
+        folder = fetch_keyword.directory(MODELS_DIR)
+        try:
+            fetch_keyword.MODEL.install(folder, lambda pct: setattr(self, "_keyword_progress", pct),
+                                        self._closing.is_set)
+            self._keyword_ready = fetch_keyword.MODEL.ready(folder, full=True)
+            if self._keyword_ready:
+                self.voice_engine.refresh_keyword()
+            return {"ok": self._keyword_ready}
+        except Exception:
+            return {"ok": False, "error": "download"}
+        finally:
+            self._keyword_progress = None
+
     def voice(self, enabled):
         try:
             if enabled and not self._models_verified:
@@ -201,22 +262,64 @@ class AppHost:
             return {"ok": False, "error": "voice failed"}
 
     def widget(self, enabled):
-        if self.widget_mode == bool(enabled):
-            return {"ok": True}
-        self.widget_mode = bool(enabled)
-        if not self.window:
-            return {"ok": True}
-        try:
-            if self.widget_mode:
-                if self._fullscreen:
-                    self.window_action("full")
-                self._enter_widget()
-            else:
-                self._leave_widget()
-            return {"ok": True}
-        except Exception:
-            self.widget_mode = not bool(enabled)
-            return {"ok": False, "error": "widget failed"}
+        enabled = bool(enabled)
+        with self._widget_guard:
+            if self.widget_mode == enabled:
+                return {"ok": True}
+            try:
+                if self.window:
+                    if enabled and self._fullscreen:
+                        self.window_action("full")
+                    self._change_window_mode(enabled)
+                self.widget_mode = enabled
+                return {"ok": True}
+            except Exception:
+                return {"ok": False, "error": "widget failed"}
+
+    def _change_window_mode(self, enabled):
+        # JS bridge calls arrive on a worker thread. Changing WinForms.TopMost
+        # from that thread can deadlock the WebView while processing a resize.
+        form = getattr(self.window, "native", None)
+        required = getattr(form, "InvokeRequired", None)
+        if not isinstance(required, bool):
+            return self._enter_widget() if enabled else self._leave_widget()
+        from System import Action
+        finished, cancelled = threading.Event(), threading.Event()
+        errors = []
+
+        def adjust():
+            try:
+                if cancelled.is_set() or self._closing.is_set():
+                    return
+                # WinForms' DeviceDpi can remain at 96 on a scaled monitor.
+                # Match WebView2's per-window scale for both bounds and position.
+                scale = max(.5, float(form._scale))
+                if enabled:
+                    self._normal_geom = tuple(round(value / scale) for value in
+                                              (form.Width, form.Height, form.Left, form.Top))
+                width, height, x, y = _geometry(True) if enabled else self._normal_geom
+                # SetBounds avoids activating hidden or minimized windows.
+                form.SetBounds(round(x * scale), round(y * scale),
+                               round(width * scale), round(height * scale))
+                form.PerformLayout()
+                surface = getattr(getattr(form, "browser", None), "webview", None)
+                if surface is not None and surface.Size != form.ClientSize:
+                    surface.Size = form.ClientSize
+                self.window.on_top = enabled
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                finished.set()
+
+        if required:
+            form.BeginInvoke(Action(adjust))
+            if not finished.wait(6):
+                cancelled.set()
+                raise TimeoutError("Window transition timed out")
+        else:
+            adjust()
+        if errors:
+            raise errors[0]
 
     def window_action(self, action):
         if not self.window:
@@ -367,7 +470,12 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--widget", action="store_true")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--voice-test", action="store_true")
+    parser.add_argument("--neural-test", action="store_true")
     args, _unknown = parser.parse_known_args(argv)
+    if args.voice_test or args.neural_test:
+        from voice_probe import run
+        raise SystemExit(run(AppHost, MODELS_DIR, neural=args.neural_test))
     import ctypes
     ctypes.windll.user32.SetProcessDPIAware()
     profile = None
@@ -385,7 +493,17 @@ def main(argv: list[str] | None = None) -> None:
     host = AppHost(widget=args.widget)
     host._normal_geom = _geometry(False)
     width, height, x, y = _geometry(args.widget)
-    host.start_background()
+    if args.self_test:
+        from voice_probe import OfflineVoice
+        host.voice_engine = OfflineVoice(MODELS_DIR, host._on_voice_text, 44100)
+        host.services.snapshot_extra = lambda: {
+            "system": host.services.system_stats(),
+            "weather": None,
+            "weatherError": "",
+            "reminder": host.services.due_reminder(),
+        }
+    else:
+        host.start_background()
     index = HUD_DIR / "index.html"
     import webview
 

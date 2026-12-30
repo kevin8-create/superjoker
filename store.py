@@ -18,6 +18,7 @@ DEFAULT_SETTINGS = {
     "skin": 0,
     "model": "deepseek-flash",
     "speak": True,
+    "voiceStyle": "butler",
     "rings": 3,
     "lang": "zh",
 }
@@ -64,6 +65,11 @@ class Store:
                 self._task_add(payload)
             elif action == "task_toggle":
                 self._task_toggle(payload)
+            elif action == "task_dismiss":
+                task = self._find_task(payload.get("id"))
+                if not task.get("time") or payload.get("key") != f"{task['id']}:{task['date']}:{task['time']}":
+                    raise ValueError("Invalid reminder")
+                task["dismissed"] = True
             elif action == "task_delete":
                 self._task_delete(payload)
             elif action == "memory_add":
@@ -127,9 +133,22 @@ class Store:
         if not self._data_path.is_file():
             self._atomic_write(self._data_path, _dumps(data))
             return data
+        # An I/O error is not evidence of corruption. Never replace unreadable
+        # data with an empty profile. Back up malformed bytes before recovery.
+        original = self._data_path.read_bytes()
         try:
-            raw = json.loads(self._data_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+            raw = json.loads(original.decode("utf-8-sig"))
+            if not isinstance(raw, dict):
+                raise ValueError("Invalid profile root")
+        except ValueError:
+            backup = self._data_path.with_name(DATA_FILE + ".corrupt")
+            if backup.exists():
+                backup = backup.with_name(backup.name + "." + uuid.uuid4().hex)
+            with backup.open("xb") as target:
+                target.write(original)
+                target.flush()
+                os.fsync(target.fileno())
+            self._atomic_write(self._data_path, _dumps(data))
             return data
         if isinstance(raw, dict):
             settings = raw.get("settings") if isinstance(raw.get("settings"), dict) else {}
@@ -201,9 +220,13 @@ class Store:
             if not isinstance(payload["speak"], bool):
                 raise ValueError("语音播报开关无效")
             settings["speak"] = payload["speak"]
+        if "voiceStyle" in payload:
+            if payload["voiceStyle"] not in ("butler", "natural", "system"):
+                raise ValueError("Invalid voice style")
+            settings["voiceStyle"] = payload["voiceStyle"]
         if "rings" in payload:
             rings = payload["rings"]
-            if rings not in (1, 3):
+            if isinstance(rings, bool) or not isinstance(rings, int) or rings not in (1, 3):
                 raise ValueError("星环数量只能是 1 或 3")
             settings["rings"] = rings
         if "lang" in payload:

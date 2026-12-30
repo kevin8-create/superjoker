@@ -10,20 +10,13 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from wake_match import detect_wake, is_greeting
+from speaker import Narrator, STYLES, play_pcm
+import keyword_check
+
 TARGET_RATE = 16000
 CONVERSATION_TIMEOUT = 25.0
-WAKE_PATTERNS = (
-    r"^(?:hey|hi|嘿|嗨|黑)\s*super\s*jo(?:k|g)er\b",
-    r"^[黑嘿嗨]\s*超级\s*小丑",
-    r"hey\s*super\s*joker",
-    r"hey\s*superjoker",
-    r"hi\s*super\s*joker",
-    r"嘿+\s*super\s*joker",
-    r"嗨+\s*super\s*joker",
-    r"嘿+\s*超级\s*(小丑|杰克|卓克|纠克)",
-    r"嗨+\s*超级\s*(小丑|杰克|卓克|纠克)",
-    r"嘿+\s*苏泊\s*杰克",
-)
+SPLIT_WINDOW = 3.5
 END_PATTERNS = (
     r"结束对话",
     r"退出对话",
@@ -44,21 +37,6 @@ def normalize_text(text: str) -> str:
     value = re.sub(r"[，。！？、,.!?;；:：\"'“”‘’]", " ", value)
     value = re.sub(r"\s+", " ", value).strip()
     return value
-
-
-def detect_wake(text: str) -> tuple[bool, str]:
-    raw = "" if text is None else str(text).strip()
-    compact = normalize_text(raw)
-    joined = compact.replace(" ", "")
-    for pattern in WAKE_PATTERNS:
-        match = re.search(pattern, compact, flags=re.IGNORECASE)
-        if not match:
-            match = re.search(pattern.replace(r"\s*", ""), joined, flags=re.IGNORECASE)
-        if match:
-            leftover = (compact[: match.start()] + " " + compact[match.end() :]).strip()
-            leftover = re.sub(r"\s+", " ", leftover)
-            return True, leftover
-    return False, raw
 
 
 def is_end_command(text: str) -> bool:
@@ -96,6 +74,35 @@ def rms_level(samples: list[float] | Any) -> float:
     return max(0.0, min(1.0, (acc / len(data)) ** 0.5 * 4.0))
 
 
+def _clean_wake_audio(segment: Any) -> list[float]:
+    """A second pass for short, noisy name candidates, using local audio only."""
+    import numpy as np
+
+    size, hop = 512, 128
+    signal = np.asarray(segment, dtype=np.float32)
+    if len(signal) < size * 3 or not np.isfinite(signal).all():
+        return []
+    padded = np.pad(signal, (size, size))
+    window = np.hanning(size)
+    frames = np.lib.stride_tricks.sliding_window_view(padded, size)[::hop]
+    spectrum = np.fft.rfft(frames * window)
+    power = np.abs(spectrum) ** 2
+    # Estimate the stationary noise floor in each frequency band, ignoring
+    # the padding. Keep a small floor to avoid removing soft consonants.
+    noise = np.quantile(power[4:-4], .25, axis=0)
+    gain = np.maximum(.06, 1 - 4 * noise / (power + 1e-12))
+    clean = np.zeros_like(padded, dtype=np.float64)
+    for i, frame in enumerate(np.fft.irfft(spectrum * gain)):
+        clean[i*hop:i*hop+size] += frame * window
+    clean = clean[size:-size]
+    peak = float(np.max(np.abs(clean)))
+    if peak < .0001:
+        return []
+    # Slightly slow down the name for a second, complementary decode.
+    adjusted = np.interp(np.arange(0, len(clean), .94), np.arange(len(clean)), clean / peak)
+    return np.pad(adjusted * .68, (1600, 2400)).tolist()
+
+
 class Voice:
     def __init__(self, models_dir: Path, on_text: Callable[[str], None]):
         self.models_dir = Path(models_dir)
@@ -105,6 +112,10 @@ class Voice:
         self._state = "off"
         self._message = ""
         self._level = 0.0
+        self._output_level = 0.0
+        self.voice_style = "system"
+        self.narrator: Narrator | None = None
+        self._output_guard = threading.Lock()
         self._last = ""
         self._generation = 0
         self._thread: threading.Thread | None = None
@@ -112,6 +123,7 @@ class Voice:
         self._conversation = False
         self._listen_deadline = 0.0
         self._recognizer = None
+        self._keyword = None
         self._vad = None
         self._stream = None
         self._speaker = None
@@ -122,17 +134,44 @@ class Voice:
         self._prebuffer = deque()
         self._samples = 0
         self._reset_pending = True
+        self._greeting_at = None
+        self._silent_samples = 0
+        self._hint_until = 0.0
+        self._hint = ""
 
     def _txt(self, zh: str, en: str) -> str:
         return en if self.lang == "en" else zh
+
+    def _status(self) -> str:
+        # Waiting never carries a transcription. Resolve labels on each read so
+        # the language toggle works while the audio thread is running.
+        if self._state == "loading":
+            return self._txt("正在加载语音模型", "Loading voice models")
+        if self._state == "waiting":
+            if self._silent_samples >= 6 * TARGET_RATE:
+                return self._txt("未收到声音，请检查麦克风", "No signal. Check your microphone")
+            if time.monotonic() < self._hint_until:
+                if self._hint == "miss":
+                    return self._txt("听到了，请说 Hey superjoker 或 嘿，超级小丑", "Sound detected. Say Hey superjoker")
+                if self._hint == "end":
+                    return self._txt("已结束对话", "Conversation ended")
+                if self._hint == "prefix":
+                    return self._txt("请继续说 superjoker", "Now say superjoker")
+            return self._txt("等待唤醒词 Hey superjoker", "Waiting for Hey superjoker")
+        if self._state == "listening" and self._hint == "tts":
+            return self._txt("已唤醒，播报失败，请检查语音包和输出", "Listening. Check speech voices and output")
+        if self._state == "listening" and self._hint == "ready":
+            return self._txt("我在，请讲", "I'm here. Go ahead")
+        return self._message
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "enabled": self._enabled,
                 "state": self._state,
-                "message": self._message,
+                "message": self._status(),
                 "level": float(self._level),
+                "outputLevel": self._output_level if self._enabled and self._state == "speaking" else 0.,
                 "last": self._last,
             }
 
@@ -142,6 +181,12 @@ class Voice:
                 return
             self._generation += 1
             generation = self._generation
+            self._greeting_at = None
+            self._hint = ""
+            self._last = ""
+            self._listen_deadline = 0.0
+            self._silent_samples = 0
+            self._output_level = 0.
             if not enabled:
                 self._enabled = False
                 self._state = "off"
@@ -170,7 +215,9 @@ class Voice:
         with self._lock:
             if not self._enabled:
                 return
+            self._hint = ""
             self._state = "speaking" if speak and payload else "listening"
+            self._output_level = 0.
             self._message = payload
             token = self._speak_token + 1
             self._speak_token = token
@@ -189,7 +236,8 @@ class Voice:
     def interrupt(self) -> None:
         with self._lock:
             self._speak_token += 1
-            speaker = self._speaker
+            self._output_level = 0.
+            self._hint = ""
             if self._enabled:
                 self._state = "listening" if self._conversation else "waiting"
                 self._message = self._txt("已打断", "Interrupted")
@@ -205,6 +253,7 @@ class Voice:
             thread.join(timeout=1.5)
         with self._lock:
             self._recognizer = None
+            self._keyword = None
             self._vad = None
             self._speaker = None
 
@@ -229,11 +278,16 @@ class Voice:
                     return
                 self._reset_vad()
                 self._open_input(generation)
+                if self.narrator and self.speak_enabled and self.voice_style != "system":
+                    self.narrator.preload()
                 self._listen_loop(generation)
             except Exception:
                 with self._lock:
                     if self._generation == generation:
                         self._state, self._enabled = "error", False
+                        self._conversation = False
+                        self._level = 0.0
+                        self._speak_token += 1
                         self._message = ("Check the input device, microphone permission and local models."
                                          if self.lang=="en" else "请检查录音设备、麦克风权限和本地语音模型。")
             finally:
@@ -254,7 +308,10 @@ class Voice:
             except Exception:
                 with self._lock:
                     if generation == self._generation:
-                        self._state = "error"
+                        self._state, self._enabled = "error", False
+                        self._conversation = False
+                        self._level = 0.0
+                        self._speak_token += 1
                         self._message = self._txt("录音中断", "Microphone interrupted")
                 break
             if chunk is None:
@@ -262,7 +319,13 @@ class Voice:
                 continue
             mono = resample_mono(chunk, rate, TARGET_RATE)
             with self._lock:
+                if generation != self._generation or not self._enabled:
+                    break
                 self._level = rms_level(mono)
+                if self._state == "waiting" and self._level < 0.0004:
+                    self._silent_samples += len(mono)
+                else:
+                    self._silent_samples = 0
                 state = self._state
                 conversation = self._conversation
                 deadline = self._listen_deadline
@@ -271,87 +334,109 @@ class Voice:
                 continue
             if self._reset_pending:
                 self._reset_vad()
-            if conversation and deadline and time.time() > deadline:
+            if conversation and deadline and time.monotonic() > deadline:
                 with self._lock:
+                    if generation != self._generation or not self._enabled:
+                        break
                     self._conversation = False
                     self._state = "waiting"
-                    self._message = self._txt("等待唤醒词 Hey superjoker", "Waiting for Hey superjoker")
+                    self._message = self._last = self._hint = ""
+                    self._reset_pending = True
                 continue
             text = self._accept_vad(mono)
             if text and self._still_current(generation):
                 self._handle_transcript(text)
-        self._close_stream()
+
+    def wake_now(self) -> bool:
+        """Explicit talk shortcut. It can never open a disabled microphone."""
+        with self._lock:
+            if not self._enabled or self._state != "waiting":
+                return False
+            self._reset_pending = True
+            self._conversation = True
+            self._hint = "ready"
+            self._greeting_at = None
+            self._resume_listening()
+            return True
 
     def _handle_transcript(self, text: str) -> None:
         cleaned = "" if text is None else str(text).strip()
         if not cleaned:
             return
         with self._lock:
-            if not self._enabled or self._state in ("thinking", "speaking", "off", "loading"):
+            if not self._enabled or self._state not in ("waiting", "listening"):
                 return
-            conversation = self._conversation
-        if conversation and is_end_command(cleaned):
-            with self._lock:
+            now = time.monotonic()
+            if self._conversation and is_end_command(cleaned):
                 self._conversation = False
-                self._state = "waiting"
-                self._message = self._txt("已结束对话", "Conversation ended")
-                self._last = cleaned
-            return
-        woke, leftover = detect_wake(cleaned)
-        if not conversation:
-            if not woke:
+                self._state, self._hint, self._hint_until = "waiting", "end", now + 2
+                self._last = self._message = ""
+                self._greeting_at = None
+                self._reset_pending = True
                 return
-            if leftover:
-                self._begin_thinking(leftover)
-                return
-            with self._lock:
-                self._conversation = True
+
+            woke, leftover = detect_wake(cleaned)
+            if not self._conversation:
+                previous, self._greeting_at = self._greeting_at, None
+                if is_greeting(cleaned):
+                    # The detector may close a segment during the pause after
+                    # "Hey". Keep only the clocks and inspect just the next turn.
+                    self._greeting_at = (now, self._samples)
+                    self._hint, self._hint_until = "prefix", now + SPLIT_WINDOW
+                    return
+                if not woke and previous is not None:
+                    when, tick = previous
+                    if now - when <= SPLIT_WINDOW and 0 <= self._samples - tick <= SPLIT_WINDOW * TARGET_RATE:
+                        woke, leftover = detect_wake("Hey " + cleaned)
+                if not woke:
+                    self._hint, self._hint_until = "miss", now + 4
+                    return
+
+            self._conversation = True
+            self._hint = ""
+            if woke and not leftover:
+                # A repeated wake should also acknowledge and renew the timer.
+                self._last = ""
+                self._reset_pending = True
+                self._hint = "ready"
                 if not self.speak_enabled:
                     self._resume_listening()
                     return
-                self._state = "speaking"
-                self._message = self._txt("我在", "I'm here")
-                self._last = cleaned
-                token = self._speak_token + 1
-                self._speak_token = token
-            worker = threading.Thread(
-                target=self._speak_then_listen,
-                args=(self._txt("我在", "I'm here"), token),
-                name="superjoker-tts",
-                daemon=True,
-            )
-            worker.start()
-            return
-        command = leftover if woke and leftover else cleaned
-        if woke and not leftover:
-            return
-        self._begin_thinking(command)
+                self.finish(self._txt("我在", "I'm here"), True)
+                return
 
-    def _begin_thinking(self, text: str) -> None:
-        with self._lock:
-            self._conversation = True
+            command = leftover if woke else cleaned
             self._state = "thinking"
-            self._message = text
-            self._last = text
+            self._message = self._last = command
+            self._reset_pending = True
+            generation = self._generation
+        # Call the host outside the voice lock to avoid a host/voice lock cycle.
         try:
-            self.on_text(text)
+            if self._still_current(generation):
+                self.on_text(command)
         except Exception:
             with self._lock:
-                self._state = "listening"
-                self._message = self._txt("答复启动失败", "Could not start the reply")
-                self._listen_deadline = time.time() + CONVERSATION_TIMEOUT
+                if self._enabled and generation == self._generation:
+                    self._state = "listening"
+                    self._message = self._txt("答复启动失败", "Could not start the reply")
+                    self._listen_deadline = time.monotonic() + CONVERSATION_TIMEOUT
 
     def _speak_then_listen(self, text: str, token: int) -> None:
+        failed = False
         try:
             self._speak(text, token)
         except Exception:
-            pass
+            failed = True
         with self._lock:
             if token != self._speak_token or not self._enabled:
                 return
         time.sleep(.18)
         with self._lock:
-            if self._speak_token == token:
+            if self._speak_token == token and self._enabled:
+                if failed:
+                    self._hint = "tts"
+                elif text in ("我在", "I'm here"):
+                    self._hint = "ready"
                 self._resume_listening()
 
     def _resume_listening(self) -> None:
@@ -361,7 +446,7 @@ class Voice:
             if self._conversation:
                 self._state = "listening"
                 self._message = self._txt("请讲", "Go ahead")
-                self._listen_deadline = time.time() + CONVERSATION_TIMEOUT
+                self._listen_deadline = time.monotonic() + CONVERSATION_TIMEOUT
             else:
                 self._state = "waiting"
                 self._message = self._txt("等待唤醒词 Hey superjoker", "Waiting for Hey superjoker")
@@ -374,6 +459,16 @@ class Voice:
         with self._lock:
             self._recognizer = recognizer
             self._vad = vad
+        self.refresh_keyword()
+
+    def refresh_keyword(self):
+        """Load data only. This entry point never activates a capture device."""
+        try:
+            keyword = keyword_check.load(self.models_dir)
+        except Exception:
+            keyword = None
+        with self._lock:
+            self._keyword = keyword
 
     def _recognize(self, samples: list[float]) -> str:
         recognizer = self._recognizer
@@ -417,6 +512,22 @@ class Voice:
         texts = []
         for segment in segments:
             piece = self._recognize(list(segment))
+            if self._state == "waiting" and self._keyword is not None and not detect_wake(piece)[0]:
+                try:
+                    if keyword_check.confirms(self._keyword, segment, piece):
+                        piece = "Hey superjoker"
+                except Exception:
+                    self._keyword = None  # Optional detector failures never stop ASR.
+            if (self._state == "waiting" and len(segment) <= TARGET_RATE * 3
+                    and not detect_wake(piece)[0]
+                    and re.fullmatch(r"[a-z]{1,4} *super *j[a-z]{3,7}", piece, re.I)):
+                # One extra local decode for a short, noisy near-match. Never
+                # recover instructions or pass background speech to the host.
+                adjusted = _clean_wake_audio(segment)
+                if adjusted:
+                    alt = self._recognize(adjusted)
+                    if detect_wake(alt) == (True, ""):
+                        piece = alt
             if piece:
                 texts.append(piece)
         return "".join(texts).strip()
@@ -437,7 +548,11 @@ class Voice:
             device=device,
             blocksize=int(rate * 0.03),
         )
-        stream.start()
+        try:
+            stream.start()
+        except Exception:
+            stream.close()
+            raise
         with self._lock:
             if generation != self._generation:
                 stream.stop()
@@ -460,6 +575,40 @@ class Voice:
         return data, rate
 
     def _speak(self, text: str, token: int) -> None:
+        def current():
+            with self._lock:
+                return self._enabled and self._speak_token == token
+
+        def report(value):
+            with self._lock:
+                if self._speak_token == token:
+                    self._output_level = value
+
+        with self._output_guard:
+            if not current():
+                return
+            style, narrator = self.voice_style, self.narrator
+            if narrator and style in STYLES and style != "system":
+                heard = False
+                def meter(value):
+                    nonlocal heard
+                    heard = heard or value > .01
+                    report(value)
+                try:
+                    self._play_pcm(narrator.render(text, self.lang, style, current), current, meter)
+                    return
+                except Exception:
+                    # Do not replay already-spoken paragraphs on a partial failure.
+                    if heard:
+                        raise
+                    if not current():
+                        return
+            self._speak_system(text, token)
+
+    def _play_pcm(self, blocks, current, report):
+        play_pcm(blocks, current, report)
+
+    def _speak_system(self, text: str, token: int) -> None:
         pythoncom = None
         try:
             import pythoncom as _pythoncom
@@ -474,20 +623,29 @@ class Voice:
                     return
             speaker = self._ensure_speaker()
             if speaker is None:
-                return
+                raise RuntimeError("Speech synthesis is unavailable")
             plain = re.sub(r"<[^>]+>", "", str(text))
             self._select_voice(speaker, plain)
             if hasattr(speaker, "Speak"):
                 speaker.Speak(plain[:4000], 17)
+                timeout = time.monotonic() + max(12, len(plain[:4000]) * 0.55)
                 while True:
                     with self._lock:
                         if token != self._speak_token:
                             self._stop_speaker(speaker)
                             return
-                    status = getattr(getattr(speaker, "Status", None), "RunningState", 1)
-                    if status == 1:
+                    if time.monotonic() > timeout:
+                        self._stop_speaker(speaker)
+                        raise TimeoutError("Speech synthesis timed out")
+                    # SAPI's status can still be idle just after async Speak.
+                    # Wait for completion on the COM thread that owns the voice.
+                    if hasattr(speaker, "WaitUntilDone"):
+                        if speaker.WaitUntilDone(65):
+                            break
+                    elif getattr(getattr(speaker, "Status", None), "RunningState", 1) == 1:
                         break
-                    time.sleep(0.05)
+                    else:
+                        time.sleep(0.05)
             elif hasattr(speaker, "speak"):
                 speaker.speak(plain)
         finally:

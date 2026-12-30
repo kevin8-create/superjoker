@@ -34,19 +34,34 @@ CN_NUM = {
     "十": 10,
 }
 
-TIME_NOW_RE = re.compile(r"^(现在)?(几点了?|什么时间|当前时间)[？?]?$|^(what('?s| is) the time|what time is it(?: now)?|time)[?]?$", re.I)
+# After the wake response, a short initial 现 can fall before the first VAD
+# frame. Only the standalone time question accepts that missing syllable.
+TIME_NOW_RE = re.compile(
+    r"^(?:(?:请问|请告诉我)?(?:(?:现在|当前|在)是?)?(?:几点钟?了?|什么时间|当前时间)(?:啊|呀)?"
+    r"|(?:please )?(?:what(?:'?s| is) the time|what time is it|current time|time)(?: now| right now)?)[？?]?$", re.I)
 AGENDA_RE = re.compile(r"^(今天有什么安排|今日安排|今天的日程|今天日程|today'?s agenda|agenda)[？?]?$", re.I)
 MEMORY_LIST_RE = re.compile(r"^(列出记忆|我的记忆|记忆列表|看看记忆|list memories|memories)[？?]?$", re.I)
-REMEMBER_RE = re.compile(r"^(请)?记住[:：\s]*(.+)$|^(please )?remember[:\s]+(.+)$", re.I)
+REMEMBER_RE = re.compile(r"^(请)?记住[:：\s]*(.*)$|^(please )?remember(?:[:\s]+(.*))?$", re.I)
 WEATHER_RE = re.compile(r"^(天气|今天天气|天气怎么样|weather|what'?s the weather)[？?]?$", re.I)
-REMIND_CN_RE = re.compile(
-    r"^(今天|明天)\s*(上午|下午|晚上|中午)?\s*([0-9]{1,2}|[零〇一二两三四五六七八九十]+)"
-    r"(?:[:：点时]([0-9]{1,2}|半|[零〇一二两三四五六七八九十]+)?|点半)?\s*分?\s*提醒我\s*(.+)$"
-)
-REMIND_EN_RE = re.compile(
-    r"^remind me (today|tomorrow) at (\d{1,2})(?::(\d{2}))?\s*(am|pm)? to (.+)$",
-    re.I,
-)
+# Anchor to an explicit request. Reordering a reminder should never remove
+# prepositions or day labels inside the task itself.
+_CN_CLOCK = (
+    r"(今天|今日|明天|明日)\s*(凌晨|早上|早晨|上午|中午|下午|傍晚|晚上)?\s*"
+    r"(\d{1,2}|[零〇一二两三四五六七八九十]{1,3})\s*"
+    r"(?:[:：](?=\d{2})|[点时])\s*"
+    r"(\d{1,2}|半|一刻|三刻|[零〇一二两三四五六七八九十]{1,3})?\s*分?\s*[,，]?\s*")
+_CN_MARK = r"提醒(?:我|一下我)\s*[,，]?\s*"
+_CN_PREFIX = r"^(?:请你|请帮我|帮我|麻烦你|麻烦|请|别忘了)?\s*"
+REMIND_CN = (re.compile(_CN_PREFIX + _CN_CLOCK + _CN_MARK + r"(.*)$"),
+             re.compile(_CN_PREFIX + _CN_MARK + _CN_CLOCK + r"(.*)$"))
+_EN_PREFIX = r"^(?:please\s+|kindly\s+)?remind me\s+"
+_EN_CLOCK = r"at\s+(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?"
+_EN_DAY = r"(today|tomorrow)"
+_EN_TASK = r"(?:\s+to(?:\s+(.*))?)?"
+REMIND_EN = tuple(re.compile(_EN_PREFIX + pattern + "$", re.I) for pattern in (
+    _EN_DAY + r"\s+" + _EN_CLOCK + _EN_TASK,
+    _EN_CLOCK + r"\s+" + _EN_DAY + _EN_TASK,
+    r"to\s+(.+?)\s+" + _EN_DAY + r"\s+" + _EN_CLOCK))
 DONE_INDEX_RE = re.compile(r"^(完成第\s*(\d+)\s*条(日程|安排)?|complete task\s*(\d+))$", re.I)
 DONE_TITLE_RE = re.compile(r"^(完成\s*(.+)|把\s*(.+?)\s*(标为完成|完成)|complete\s+(.+))$", re.I)
 
@@ -264,17 +279,31 @@ def _local_reply(store: Any, text: str, lang: str) -> str | None:
     remembered = REMEMBER_RE.match(text)
     if remembered:
         content = (remembered.group(2) or remembered.group(4) or "").strip()
-        if not content:
+        if not content.strip(" ：:，,。.!！？?"):
             return t(lang, "empty_memory")
         store.change("memory_add", {"text": content[:200]})
         return t(lang, "remembered", text=content[:200])
 
-    remind_cn = REMIND_CN_RE.match(text)
-    if remind_cn:
-        return _add_cn_reminder(store, remind_cn, lang)
-    remind_en = REMIND_EN_RE.match(text)
-    if remind_en:
-        return _add_en_reminder(store, remind_en, lang)
+    if "提醒" in text:
+        for pattern in REMIND_CN:
+            match = pattern.fullmatch(text)
+            if match:
+                if re.search(r"(吗|么|是否|好不好|可以吗)$", compact):
+                    return t(lang, "no_reminder")
+                return _add_cn_reminder(store, match, lang)
+        if re.match(_CN_PREFIX + _CN_MARK, text):
+            return t(lang, "reminder_format")
+    if re.match(r"^(?:please |kindly )?remind me\b", text, re.I):
+        for order, pattern in enumerate(REMIND_EN):
+            match = pattern.fullmatch(text)
+            if match:
+                fields = match.groups()
+                if order == 1:
+                    fields = (fields[3], *fields[:3], fields[4])
+                elif order == 2:
+                    fields = (*fields[1:], fields[0])
+                return _add_en_reminder(store, fields, lang)
+        return t(lang, "reminder_format")
 
     done_index = DONE_INDEX_RE.match(compact) or DONE_INDEX_RE.match(text)
     if done_index:
@@ -305,8 +334,10 @@ def _format_today(store: Any, lang: str) -> str:
 def _parse_cn_number(text: str | None) -> int | None:
     if text is None or text == "":
         return None
-    if text == "半":
-        return 30
+    if text in ("半", "一刻", "三刻"):
+        return {"半": 30, "一刻": 15, "三刻": 45}[text]
+    if len(text) == 2 and text[0] in ("零", "〇"):
+        return CN_NUM.get(text[1])
     if text.isdigit():
         return int(text)
     if text == "十":
@@ -326,25 +357,27 @@ def _parse_cn_number(text: str | None) -> int | None:
 def _add_cn_reminder(store: Any, match: re.Match[str], lang: str) -> str:
     day_word, period, hour_text, minute_text, title = match.groups()
     hour = _parse_cn_number(hour_text)
-    if minute_text == "半" or (minute_text is None and "点半" in match.group(0)):
-        minute = 30
-    else:
-        minute = _parse_cn_number(minute_text) or 0
-    if hour is None:
+    minute = _parse_cn_number(minute_text) if minute_text else 0
+    if hour is None or minute is None or (period and hour > 12):
         return t(lang, "bad_time")
-    if period in ("下午", "晚上") and hour < 12:
+    if period in ("下午", "傍晚", "晚上") and hour < 12:
         hour += 12
-    if period == "中午" and hour < 11:
-        hour = 12
-    return _save_reminder(store, day_word == "明天", hour, minute, title, lang, day_word)
+    elif period == "中午" and hour in (1, 2):
+        hour += 12
+    elif period == "凌晨" and hour == 12:
+        hour = 0
+    tomorrow = day_word in ("明天", "明日")
+    return _save_reminder(store, tomorrow, hour, minute, title, lang, t(lang, "tomorrow" if tomorrow else "today"))
 
 
-def _add_en_reminder(store: Any, match: re.Match[str], lang: str) -> str:
-    day_word, hour_text, minute_text, ampm, title = match.groups()
+def _add_en_reminder(store: Any, fields: tuple, lang: str) -> str:
+    day_word, hour_text, minute_text, ampm, title = fields
     hour = int(hour_text)
     minute = int(minute_text or 0)
     if ampm:
-        flag = ampm.lower()
+        if not 1 <= hour <= 12:
+            return t(lang, "bad_time")
+        flag = ampm.lower().replace(".", "")
         if flag == "pm" and hour < 12:
             hour += 12
         if flag == "am" and hour == 12:
@@ -358,7 +391,9 @@ def _save_reminder(store, tomorrow: bool, hour: int, minute: int, title: str, la
         return t(lang, "bad_time")
     day = datetime.now().date() + (timedelta(days=1) if tomorrow else timedelta())
     stamp = f"{hour:02d}:{minute:02d}"
-    title = title.strip()
+    title = (title or "").strip(" ：:，,。.!！？?")
+    if not title or title[:1].isdigit() and re.match(r"^\d+分", title):
+        return t(lang, "reminder_format")
     store.change("task_add", {"title": title[:80], "time": stamp, "date": day.strftime("%Y-%m-%d")})
     return t(lang, "reminded", day=day_label, stamp=stamp, title=title[:80])
 

@@ -88,7 +88,6 @@ class RuntimeServices:
         self._stats = {}
         self._prev_net = None
         self._prev_net_at = 0.0
-        self._dismissed: set[str] = set()
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -206,18 +205,29 @@ class RuntimeServices:
         now = datetime.now()
         stamp = now.strftime("%H:%M")
         today = now.strftime("%Y-%m-%d")
+        due: list[tuple[str, dict[str, Any], str]] = []
         for item in self._store.snapshot().get("tasks") or []:
-            if item.get("done") or item.get("date") != today or item.get("time") != stamp:
+            time_text = str(item.get("time") or "")
+            if item.get("done") or item.get("dismissed") or item.get("date") != today or not time_text:
                 continue
-            key = f"{item.get('id')}:{today}:{stamp}"
-            if key in self._dismissed:
+            # Fire at the scheduled minute and keep showing if that minute was missed.
+            if time_text > stamp:
                 continue
-            return {"id": item.get("id"), "title": item.get("title"), "time": stamp, "key": key}
-        return None
+            key = f"{item.get('id')}:{today}:{time_text}"
+            due.append((time_text, item, key))
+        if not due:
+            return None
+        due.sort(key=lambda row: row[0])
+        time_text, item, key = due[0]
+        return {"id": item.get("id"), "title": item.get("title"), "time": time_text, "key": key}
 
     def dismiss_reminder(self, key: str) -> None:
-        if key:
-            self._dismissed.add(str(key))
+        if not key:
+            return
+        for task in self._store.snapshot().get("tasks") or []:
+            if f"{task.get('id')}:{task.get('date')}:{task.get('time')}" == key:
+                self._store.change("task_dismiss", {"id": task["id"], "key": key})
+                return
 
     def _coords(self, city: str) -> tuple[float, float]:
         known = CITY_COORDS.get(city) or CITY_COORDS.get(city.lower())

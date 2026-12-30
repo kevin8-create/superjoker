@@ -115,7 +115,7 @@ class VoiceRuntimeTests(unittest.TestCase):
         snap = self.voice.snapshot()
         self.assertEqual(
             set(snap),
-            {"enabled", "state", "message", "level", "last"},
+            {"enabled", "state", "message", "level", "outputLevel", "last"},
         )
         self.assertTrue(snap["enabled"])
 

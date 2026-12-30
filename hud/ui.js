@@ -144,9 +144,53 @@
     return T(code) || T("off");
   }
 
+  function clampLevel(value) {
+    var n = Number(value);
+    if (!isFinite(n) || n < 0) return 0;
+    if (n > 1) return 1;
+    return n;
+  }
+
+  function isWaitingStatus(message) {
+    var text = String(message || "").trim().toLowerCase();
+    if (!text) return true;
+    return /^(?:等待唤醒|正在等待|waiting for|已结束对话|conversation ended|未收到声音|听到了，请说|请继续说|no signal|sound detected|now say)/.test(text);
+  }
+
+  function voiceHint(v) {
+    var st = (v && v.state) || "off";
+    var msg = v && v.message ? String(v.message) : "";
+    if (st === "off") return T("wake");
+    if (st === "error") return (msg || T("error")) + " · " + T("retryMic");
+    if (st === "waiting") return isWaitingStatus(msg) && msg ? msg : T("wakeOn");
+    if (st === "loading") return msg || T("loading");
+    return msg || voiceLabel(st);
+  }
+
+  function paintMicMeter() {
+    var v = voice();
+    var st = v.state || "off";
+    var live = !!v.enabled && (st === "waiting" || st === "listening");
+    var mapped = window.sjPulse ? window.sjPulse.mapMicLevel(v.level) : Math.sqrt(clampLevel(v.level));
+    var level = live ? mapped : 0;
+    var hint = voiceHint(v);
+    var canTalk = live && st === "waiting" && !snap().busy && !(state.draft || "").trim();
+    $all(".sj-micbar [data-sj=talk]").forEach(function (el) { el.hidden = !canTalk; });
+    $all(".sj-micbar [data-sj=send]").forEach(function (el) { el.hidden = canTalk; });
+    $all(".sj-mic").forEach(function (el) {
+      el.style.setProperty("--sj-mic-level", String(level));
+      el.classList.toggle("sj-mic-wait", live && st === "waiting");
+      el.classList.toggle("sj-mic-listen", live && st === "listening");
+      el.classList.toggle("sj-mic-error", st === "error");
+      el.title = v.enabled ? T("stopMic") : hint;
+      el.setAttribute("aria-label", el.title);
+      el.setAttribute("aria-pressed", v.enabled ? "true" : "false");
+    });
+  }
+
   function widgetStatus(data, v) {
     if (data.busy) return T("thinking");
-    if (v.enabled || (v.state && v.state !== "off")) return v.message || voiceLabel(v.state) || T("waiting");
+    if (v.enabled || (v.state && v.state !== "off")) return voiceHint(v);
     var history = data.history || [];
     var last = history.length ? history[history.length - 1] : null;
     if (last && last.role === "assistant" && last.content) {
@@ -181,7 +225,7 @@
   }
 
   function voice() {
-    return snap().voice || { enabled: false, state: "off", message: "" };
+    return snap().voice || { enabled: false, state: "off", message: "", level: 0, outputLevel: 0 };
   }
 
   function timeBlock() {
@@ -269,6 +313,9 @@
       esc(T("send")) +
       '">' +
       esc(T("send")) +
+      "</button>" +
+      '<button class="sj-talk" type="button" data-sj="talk" hidden>' +
+      esc(T("talkNow")) +
       "</button>" +
       '<button class="mic sj-mic" type="button" data-sj="mic" title="' +
       esc(T("voice")) +
@@ -679,7 +726,8 @@
     var w = canvas.width;
     var h = canvas.height;
     c.clearRect(0, 0, w, h);
-    var level = typeof voice().level === "number" ? voice().level : snap().busy ? 0.7 : 0.18;
+    var pose = window.sjReact || {};
+    var level = typeof pose.level === "number" ? pose.level : 0;
     c.strokeStyle = color || "#ffcc85";
     c.lineWidth = 3;
     c.beginPath();
@@ -888,18 +936,20 @@
       caption = T("thinking");
       kicker = stateKicker("thinking");
     } else if (v.state && v.state !== "off") {
-      caption = v.message || voiceLabel(v.state) || caption;
+      caption = voiceHint(v) || caption;
       kicker = stateKicker(v.state);
     }
     setText('[data-sj="caption"]', caption);
     setText('[data-sj="caption-kicker"]', kicker);
     var voiceState = v.state || "off";
-    var voiceCaption = voiceState === "off" ? T("wake") : voiceLabel(voiceState);
+    var voiceCaption = voiceState === "speaking" || voiceState === "thinking" ? voiceLabel(voiceState) : voiceHint(v);
     setText('[data-sj="voice-caption"]', voiceCaption);
     setText('[data-sj="voice-kicker"]', T("voiceShort"));
     setText('[data-sj="voice-state"]', stateKicker(voiceState));
-    var live = data.busy ? data.partial || "" : v.message || "";
+    var hidePreWake = voiceState === "waiting" || voiceState === "off" || voiceState === "error" || voiceState === "loading";
+    var live = data.busy ? data.partial || "" : hidePreWake ? "" : v.message || "";
     setText('[data-sj="voice-live"]', live === voiceCaption ? "" : live);
+    paintMicMeter();
     setText('[data-sj="mini-say"]', widgetStatus(data, v));
     setText('[data-sj="mini-fine"]', "");
     var next = todayTasks().filter(function (item) {
@@ -1024,12 +1074,56 @@
     return el ? el.value : "";
   }
 
+  function showPackStatus() {
+    var button = $('[data-sj="get-voice"]');
+    if (!button) return;
+    var en = lang() === "en", ready = !!snap().voicePackReady, pct = snap().speakerProgress;
+    var kws = $('[data-sj="get-keyword"]'), progress = snap().keywordProgress;
+    if (kws) {
+      kws.disabled = !!snap().keywordReady || progress != null;
+      kws.textContent = snap().keywordReady ? (en ? "Wake assist ready" : "增强唤醒已就绪") :
+        progress != null ? (en ? "Installing " : "正在安装 ") + progress + "%" :
+        (en ? "Get wake assist · 33 MB" : "下载增强唤醒 · 33 MB");
+    }
+    button.disabled = ready || pct != null;
+    button.textContent = ready ? (en ? "Local voice ready" : "本地男声已就绪") :
+      pct != null ? (en ? "Installing " : "正在安装 ") + pct + "%" :
+      (en ? "Get local voice · 350 MB" : "下载本地男声 · 350 MB");
+    var help = $("#sj-voice-help");
+    if (help) help.textContent = ready ? (en ? "Mandarin and British English. Speech stays on this device." : "普通话与英式英语，朗读在本机完成。") :
+      (en ? "Windows voices are used until the local pack is installed." : "安装语音包前使用 Windows 系统声音。");
+  }
+
+  async function getSpeechPack(kind) {
+    var en = lang() === "en", kws = kind === "get-keyword", button = $('[data-sj="' + kind + '"]');
+    if (!button || button.disabled) return;
+    var details = kws ? (en ? "Download the 33 MB bilingual Zipformer wake model from sherpa-onnx on GitHub? This won't turn on the mic." :
+      "从 sherpa-onnx 官方 GitHub 发布页下载约 33 MB 的 Zipformer 中英唤醒模型？不会开启麦克风。") :
+      (en ? "Download the Kokoro bilingual voice from sherpa-onnx on GitHub? About 350 MB, Apache 2.0. This won't turn on the mic." :
+        "从 sherpa-onnx 官方 GitHub 发布页下载 Kokoro 中英双语包？约 350 MB，Apache 2.0 许可。不会开启麦克风。");
+    if (!window.confirm(details)) return;
+    button.disabled = true;
+    var ok = false;
+    try {
+      var result = await callApi(kws ? "prepare_keyword" : "prepare_speaker");
+      ok = !!(result && result.ok);
+    } finally {
+      await refresh();
+      showPackStatus();
+      var note = $("#sj-pack-error");
+      if (!ok && note) {
+        note.textContent = en ? "Voice download failed. Select the download button to retry." : "语音包下载失败，可点击下载按钮重试。";
+      }
+    }
+  }
+
   function renderSettings(force) {
     var body = $("#sj-settings-body");
     if (!body) return;
     var cityVal = keepField(body, '[data-field="city"]');
     var keyVal = keepField(body, '[data-field="key"]');
     if (!force && body.dataset.ready === "1" && state.lastLang === lang()) {
+      showPackStatus();
       body.querySelectorAll("[data-rings]").forEach(function (btn) {
         btn.classList.toggle("primary", +btn.dataset.rings === settings().rings);
       });
@@ -1064,6 +1158,15 @@
       "> " +
       esc(T("speak")) +
       "</label></div>" +
+      '<div class="sj-field"><label for="sj-voice-style">' + (lang() === "en" ? "Read-aloud voice" : "朗读声音") +
+      '</label><select id="sj-voice-style" data-field="voiceStyle"><option value="butler">' +
+      (lang() === "en" ? "Low · subtle electronic tone" : "沉稳男声 · 轻微电子质感") +
+      '</option><option value="natural">' + (lang() === "en" ? "Natural male voice" : "自然男声") +
+      '</option><option value="system">' + (lang() === "en" ? "Windows system voice" : "Windows 原声") +
+      '</option></select></div><div class="sj-row" style="flex-wrap:wrap"><button type="button" class="sj-btn" data-sj="get-voice"></button>' +
+      '<button type="button" class="sj-btn" data-sj="get-keyword"></button></div>' +
+      '<div class="sj-muted" id="sj-pack-error" role="alert"></div>' +
+      '<div class="sj-muted" id="sj-voice-help" role="status"></div>' +
       '<div class="sj-row"><button class="sj-btn" type="button" data-rings="1">' +
       esc(T("rings1")) +
       '</button><button class="sj-btn" type="button" data-rings="3">' +
@@ -1091,6 +1194,8 @@
       btn.classList.toggle("primary", +btn.dataset.rings === s.rings);
     });
     body.querySelector('[data-field="model"]').value = s.model || "deepseek-flash";
+    body.querySelector('[data-field="voiceStyle"]').value = s.voiceStyle || "butler";
+    showPackStatus();
     body.querySelector('[data-field="skin"]').value = String(s.skin || 0);
     if (keyVal) body.querySelector('[data-field="key"]').value = keyVal;
   }
@@ -1234,8 +1339,8 @@
       callApi("window_action", "full").then(refresh);
       return;
     }
-    if (window.mode === 3 && api()) api().widget(false);
-    if (typeof window.goto === "function") window.goto(0);
+    if (typeof window.sjSwitchView === "function") window.sjSwitchView(0);
+    else if (typeof window.goto === "function") window.goto(0);
   };
 
   window.sjToggleRings = function () {
@@ -1309,6 +1414,9 @@
         if (voice().enabled && v && v.enabled) {
           voice().level = v.level;
           voice().state = v.state;
+          if (typeof v.outputLevel === "number") voice().outputLevel = v.outputLevel;
+          if (typeof v.message === "string") voice().message = v.message;
+          paintMicMeter();
         }
       }
     } catch (_) {
@@ -1325,8 +1433,10 @@
     voiceBusy = true;
     try {
       var english = lang() === "en";
-      var result = snap().modelReady === false && !voice().enabled
-          ? { download: true } : await callApi("voice", !voice().enabled);
+      var current = voice();
+      var wantOn = current.state === "error" ? true : !current.enabled;
+      var result = snap().modelReady === false && !current.enabled
+          ? { download: true } : await callApi("voice", wantOn);
       if (result && result.download) {
         var notice = english
           ? "Download the local voice models now? About 238 MB. SenseVoiceSmall uses the FunASR Model License. Silero VAD uses MIT. Files come from Hugging Face or its mirror. The microphone stays off until you click it again."
@@ -1375,6 +1485,7 @@
     chat: 1,
     voice: 1,
     mic: 1,
+    talk: 1,
     map: 1,
     "map-close": 1,
     "remind-dismiss": 1,
@@ -1383,6 +1494,8 @@
     send: 1,
     "clear-history": 1,
     "save-settings": 1,
+    "get-voice": 1,
+    "get-keyword": 1,
     "save-key": 1,
     "clear-key": 1,
     "test-key": 1,
@@ -1425,28 +1538,11 @@
         var el = actionNode(event.target);
         if (!el) return;
 
-        if (el.hasAttribute("data-scene") && el.getAttribute("data-scene") === "3") {
+        if ((el.hasAttribute("data-scene") && el.getAttribute("data-scene") === "3") ||
+            el.dataset.sj === "widget-on" || el.dataset.sj === "widget-off") {
           event.preventDefault();
           event.stopPropagation();
-          callApi("widget", true).then(function () {
-            if (typeof window.goto === "function") window.goto(3);
-          });
-          return;
-        }
-        if (el.dataset.sj === "widget-on") {
-          event.preventDefault();
-          event.stopPropagation();
-          callApi("widget", true).then(function () {
-            if (typeof window.goto === "function") window.goto(3);
-          });
-          return;
-        }
-        if (el.dataset.sj === "widget-off") {
-          event.preventDefault();
-          event.stopPropagation();
-          callApi("widget", false).then(function () {
-            if (typeof window.goto === "function") window.goto(0);
-          });
+          window.sjSwitchView(el.dataset.sj === "widget-off" ? 0 : 3);
           return;
         }
         if (el.dataset.sj === "lang") {
@@ -1498,6 +1594,14 @@
           openPanel("chat");
           return;
         }
+        if (el.dataset.sj === "talk") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (voice().enabled && voice().state === "waiting" && !snap().busy) {
+            callApi("wake_now").then(refresh);
+          }
+          return;
+        }
         if (el.dataset.sj === "voice" || el.dataset.sj === "mic") {
           event.preventDefault();
           event.stopPropagation();
@@ -1545,6 +1649,13 @@
           event.stopPropagation();
           if (!window.confirm(T("confirmHistory"))) return;
           callApi("change", "clear_history", {}).then(refresh);
+          return;
+        }
+        if (el.dataset.sj === "get-voice" || el.dataset.sj === "get-keyword") {
+          event.preventDefault();
+          event.stopPropagation();
+          setText("#sj-pack-error", "");
+          getSpeechPack(el.dataset.sj);
           return;
         }
         if (el.dataset.sj === "save-settings") {
@@ -1631,6 +1742,7 @@
       function (event) {
         if (event.target && event.target.matches('[data-sj="composer"]')) {
           state.draft = event.target.value;
+          paintMicMeter();
         }
       },
       true
@@ -1687,8 +1799,10 @@
   async function saveSettings() {
     var body = $("#sj-settings-body");
     if (!body) return;
+    var entered = body.querySelector('[data-field="city"]').value.trim();
     var payload = {
-      city: body.querySelector('[data-field="city"]').value,
+      city: entered === cityName(settings().city) ? settings().city : entered,
+      voiceStyle: body.querySelector('[data-field="voiceStyle"]').value,
       model: body.querySelector('[data-field="model"]').value,
       skin: Number(body.querySelector('[data-field="skin"]').value),
       speak: body.querySelector('[data-field="speak"]').checked

@@ -2,7 +2,7 @@
 (function (root) {
   "use strict";
 
-  var SIZE = 1500;
+
   var DEFAULT_PRIMARY = "#ffbf65";
   var DEFAULT_SECONDARY = "#c0f8ff";
 
@@ -21,7 +21,7 @@
     "varying float vKind;",
     "varying float vSeed;",
     "void main() {",
-    "  float breath = 1.0 + 0.016 * sin(uTime * 1.12)+.025*sin(aPos.x*6.+aPos.y*8.+aPos.z*3.+uTime*.9)+.018*cos(aPos.y*14.-aPos.z*2.+uTime*.73) + 0.006 * uEnergy * sin(uTime * 2.05);",
+    "  float breath = 1.0 + 0.016 * sin(uTime * 1.12)+.025*sin(aPos.x*6.+aPos.y*8.+aPos.z*3.+uTime*.9)+.018*cos(aPos.y*14.-aPos.z*2.+uTime*.73) + (0.012 + 0.055 * uEnergy) * sin(uTime * 2.05);",
     "  float rot = uTime * 0.23;",
     "  float cr = cos(rot);",
     "  float sr = sin(rot);",
@@ -40,7 +40,7 @@
     "  vBright = mix(.08,.70,limb) * (.016+1.21*nebula*nebula) * (.28+.88*smoothstep(-.6,.35,p.z));",
     "  vBright *= 0.78 + 0.22 * ripple;",
     "  vBright *= 1.0 - 0.62 * core;",
-    "  vBright *= 1.0 + 0.07 * uEnergy;",
+    "  vBright *= 1.0 + 0.26 * uEnergy;",
     "  if (aKind > 1.5) {",
     "    vBright = 0.55 + 0.45 * fract(aSeed * 17.13 + uTime * 0.07);",
     "    vBright *= (.74 + 0.14*uEnergy)*smoothstep(-.74,.52,p.z);",
@@ -53,7 +53,7 @@
     "  float size = mix(1.5, 2.85, limb)*(0.58+aSeed*.80);",
     "  if (aKind > 0.5 && aKind < 1.5) size = 2.2 + 1.6 * nebula;",
     "  if (aKind > 1.5) size = 2.15 + 4.2 * aSeed;",
-    "  gl_PointSize = size * (uPointScale / max(0.35, -mv.z));",
+    "  gl_PointSize = size * (1.0 + 0.18 * uEnergy) * (uPointScale / max(0.35, -mv.z));",
     "}"
   ].join("\n");
 
@@ -199,7 +199,7 @@
     return o;
   }
 
-  function createSphereParticles() {
+  function createSphereParticles(SIZE) {
     var rng = mulberry32(0x51f15e01);
     var n = SIZE<900?19000:SIZE<1300?38500:56500;
     var data = new Float32Array(n * 5);
@@ -283,24 +283,24 @@ void main() {
   float speakWave = 0.5 + 0.5 * sin(t * 3.08 + phase);
   radius *= 1.0
     + uIdle * 0.016 * idleWave
-    + uListen * (0.014 + 0.052 * uLevel) * listenWave
+    + uListen * (0.018 + 0.092 * uLevel) * listenWave
     - uThink * 0.108
-    + uSpeak * (0.03 + 0.024 * speakWave);
+    + uSpeak * (0.012 + 0.07 * uLevel) * speakWave;
   radius = clamp(radius, 0.64, 0.93);
   tilt += uIdle * 0.02 * sin(t * 0.52 + phase)
-    + uListen * 0.058 * uLevel * sin(t * 1.66 + phase)
+    + uListen * 0.078 * uLevel * sin(t * 1.66 + phase)
     + uThink * 0.04 * sin(t * 2.35 + phase)
-    + uSpeak * 0.042 * sin(t * 2.55 + phase);
-  roll += uListen * 0.034 * uLevel * cos(t * 1.32 + phase)
-    + uSpeak * 0.026 * sin(t * 2.08 + phase);
+    + uSpeak * 0.05 * uLevel * sin(t * 2.55 + phase);
+  roll += uListen * 0.046 * uLevel * cos(t * 1.32 + phase)
+    + uSpeak * 0.034 * uLevel * sin(t * 2.08 + phase);
 
   float breathe = 0.74 + 0.26 * sin(u * 3.0 + band.z * 5.0);
   float halfW = (i < 0.5 ? 0.034 : 0.022) * breathe;
   halfW *= 1.0
     + uIdle * 0.07 * idleWave
-    + uListen * (0.16 + 0.46 * uLevel)
+    + uListen * (0.12 + 0.62 * uLevel)
     - uThink * 0.1
-    + uSpeak * (0.12 + 0.18 * speakWave);
+    + uSpeak * (0.06 + 0.42 * uLevel);
   float v = band.y * halfW;
   float tw = u * 0.5;
   float radial = radius + v * cos(tw) + 0.007 * sin(u * 5.0 + t * 0.72 + i);
@@ -333,13 +333,13 @@ void main() {
   );
   float reactLit = 1.0
     + uIdle * 0.08 * idleWave
-    + uListen * (0.18 + 0.55 * uLevel)
+    + uListen * (0.14 + 0.72 * uLevel)
     + uThink * 0.16
-    + uSpeak * (0.14 + 0.22 * speakWave);
+    + uSpeak * (0.08 + 0.48 * uLevel);
 
   if (kind < 0.5) {
     gl_PointSize = (5.4 + mainRing * 1.8 + seed.y * 1.8) * dpr * (0.86 + 0.16 * near) * mix(0.84, 1.0, edge);
-    gl_PointSize *= 1.0 + uListen * 0.12 * uLevel + uSpeak * 0.08 * speakWave;
+    gl_PointSize *= 1.0 + uListen * 0.2 * uLevel + uSpeak * 0.16 * uLevel;
     float alpha = vis * near * facing * falloff * (0.38 + 0.28 * wave);
     alpha *= 0.82 + 0.34 * mainRing + 0.16 * energy;
     alpha *= reactLit;
@@ -372,7 +372,7 @@ void main() {
 }
 `;
 
-  function ringBudget() {
+  function ringBudget(SIZE) {
     if (SIZE < 900) return { rows: 5, along: 420, sideRows: 5, sideAlong: 300 };
     if (SIZE < 1300) return { rows: 7, along: 640, sideRows: 6, sideAlong: 460 };
     return { rows: 8, along: 760, sideRows: 6, sideAlong: 540 };
@@ -382,8 +382,8 @@ void main() {
     list.push(angle, across, seedA, ring, seedB, seedC);
   }
 
-  function buildMobius(rng) {
-    var budget = ringBudget();
+  function buildMobius(rng, SIZE) {
+    var budget = ringBudget(SIZE);
     var tau = Math.PI * 2;
     var bands = [[], [], []];
     var sparks = [[], [], []];
@@ -436,13 +436,13 @@ void main() {
     return list.length / 6;
   }
 
-  function newWeave(gl) {
+  function newWeave(gl, SIZE) {
     var prog = program(gl, WEAVE_VS, WEAVE_FS);
     var bandBuf = gl.createBuffer();
     var sparkBuf = gl.createBuffer();
     var fogBuf = gl.createBuffer();
     var rng = mulberry32(377230);
-    var built = buildMobius(rng);
+    var built = buildMobius(rng, SIZE);
     var band = [];
     var spark = [];
     var bandCount = [0, 0, 0];
@@ -530,7 +530,7 @@ void main() {
     if (!canvas || typeof canvas.getContext !== "function") {
       throw new Error("canvas is required");
     }
-    SIZE = canvas.width || 1500; canvas.width = SIZE;
+    var SIZE = canvas.width || 1500; canvas.width = SIZE;
     canvas.height = SIZE;
     var gl =
       canvas.getContext("webgl", {
@@ -548,12 +548,12 @@ void main() {
         depth: true
       });
     if (!gl) {
-      throw new Error("WebGL is required");
+      return makeOrbit2d(canvas);
     }
 
     var sphereProg = program(gl, SPHERE_VS, SPHERE_FS);
-    const weave=newWeave(gl);
-    var sphereData = createSphereParticles();
+    const weave = newWeave(gl, SIZE);
+    var sphereData = createSphereParticles(SIZE);
     var sphereCount = sphereData.length / 5;
     var sphereBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, sphereBuf);
@@ -621,5 +621,84 @@ void main() {
     return { draw: draw, dispose: dispose };
   }
 
+  function makeOrbit2d(canvas) {
+    var SIZE = canvas.width || 1500;
+    canvas.width = SIZE;
+    canvas.height = SIZE;
+    var ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas is required");
+
+    function hexRgb(hex, fallback) {
+      var rgb = parseHex(hex, fallback);
+      return [
+        Math.round(rgb[0] * 255),
+        Math.round(rgb[1] * 255),
+        Math.round(rgb[2] * 255)
+      ];
+    }
+
+    function draw(time, primary, secondary, energy, react) {
+      var t = Number(time) || 0;
+      var pose = react || {};
+      var e = Math.max(0, Math.min(1, energy == null ? 0.12 : Number(energy)));
+      var level = Math.max(0, Math.min(1, pose.level || 0));
+      var listen = Math.max(0, Math.min(1, pose.listen || 0));
+      var speak = Math.max(0, Math.min(1, pose.speak || 0));
+      var warm = hexRgb(primary, DEFAULT_PRIMARY);
+      var cool = hexRgb(secondary, DEFAULT_SECONDARY);
+      var cx = SIZE / 2;
+      var cy = SIZE / 2;
+      var rings = (root.ringCount || (root.sjData && root.sjData.settings && root.sjData.settings.rings) || 3) === 1 ? 1 : 3;
+      ctx.clearRect(0, 0, SIZE, SIZE);
+      ctx.globalCompositeOperation = "lighter";
+
+      var glow = ctx.createRadialGradient(cx, cy, SIZE * 0.02, cx, cy, SIZE * (0.22 + 0.08 * e));
+      glow.addColorStop(0, "rgba(255,248,230," + (0.28 + 0.34 * e) + ")");
+      glow.addColorStop(0.45, "rgba(" + warm.join(",") + "," + (0.16 + 0.22 * e) + ")");
+      glow.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, SIZE * (0.22 + 0.08 * e), 0, Math.PI * 2);
+      ctx.fill();
+
+      var i;
+      for (i = 0; i < 90; i += 1) {
+        var seed = (i * 17) % 90 / 90;
+        var ang = seed * Math.PI * 2 + t * 0.23;
+        var rad = SIZE * (0.07 + 0.11 * ((i * 13) % 90) / 90) * (1 + 0.05 * e + 0.04 * level);
+        var px = cx + Math.cos(ang) * rad;
+        var py = cy + Math.sin(ang * 1.07) * rad * 0.92;
+        ctx.fillStyle = i % 3 ? "rgba(" + warm.join(",") + "," + (0.28 + 0.4 * e) + ")" : "rgba(255,250,240," + (0.34 + 0.36 * e) + ")";
+        ctx.beginPath();
+        ctx.arc(px, py, 1.1 + seed * 1.6 + e, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      for (i = 0; i < rings; i += 1) {
+        var pulse = 1 + 0.018 * Math.sin(t * 0.74 + i) + listen * (0.02 + 0.08 * level) * Math.sin(t * 2.18 + i) + speak * 0.05 * level;
+        var rx = SIZE * (0.30 + i * 0.018) * pulse;
+        var ry = rx * (0.34 + i * 0.03);
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate((rings === 1 ? 0 : i - 1) * 0.72 + 0.04 * Math.sin(t * 0.4 + i));
+        ctx.strokeStyle = i === 1
+          ? "rgba(" + cool.join(",") + "," + (0.42 + 0.4 * level) + ")"
+          : "rgba(" + warm.join(",") + "," + (0.46 + 0.38 * level) + ")";
+        ctx.lineWidth = 1.4 + 2.2 * level + (i === 0 ? 0.6 : 0);
+        ctx.beginPath();
+        ctx.lineCap = "round";
+        ctx.setLineDash([Math.max(.4, SIZE / 1500), Math.max(4, SIZE / 205)]);
+        ctx.lineDashOffset = -t * (10 + i * 4);
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.globalCompositeOperation = "source-over";
+    }
+
+    return { draw: draw, dispose: function () {} };
+  }
+
   root.makeOrbit = makeOrbit;
+  root.makeOrbit2d = makeOrbit2d;
 })(typeof window !== "undefined" ? window : globalThis);

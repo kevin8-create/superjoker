@@ -174,7 +174,18 @@ class HostTests(unittest.TestCase):
 
         host = app_mod.AppHost(widget=False)
         host.store.change("key", {"value": "should-not-leak"})
-        snap = host.snapshot()
+        forecast = {
+            "current": {"temperature_2m": 8.2, "weather_code": 2, "time": "2026-12-30T14:00"},
+            "daily": {
+                "temperature_2m_max": [10],
+                "temperature_2m_min": [4],
+                "sunrise": ["2026-12-30T06:55"],
+                "sunset": ["2026-12-30T17:02"],
+            },
+            "hourly": {"time": ["2026-12-30T14:00"], "temperature_2m": [8.2]},
+        }
+        with patch("requests.get", return_value=_Resp(forecast)):
+            snap = host.snapshot()
         dumped = str(snap)
         self.assertNotIn("should-not-leak", dumped)
         self.assertTrue(snap["hasKey"])

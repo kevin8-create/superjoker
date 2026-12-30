@@ -1,6 +1,6 @@
 ; Inno Setup 6.7 installer for superjoker. Does not touch user data.
 #define MyAppName "superjoker"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.0.1"
 #define MyAppExeName "superjoker.exe"
 
 [Setup]
@@ -26,13 +26,14 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 UsePreviousAppDir=yes
+UsePreviousTasks=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: checkedonce
-Name: "desktopwidget"; Description: "Create a desktop widget shortcut"; GroupDescription: "Additional shortcuts:"; Flags: checkedonce
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"
+Name: "desktopwidget"; Description: "Create a desktop widget shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
 
 [Files]
 Source: "dist\superjoker\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

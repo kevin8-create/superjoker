@@ -38,54 +38,30 @@
     stage.style.transform = "translate(-50%,-50%) scale(" + z + ")";
   }
 
-  var react = { level: 0.1, listen: 0, think: 0, speak: 0, idle: 1 };
+  var pulseApi = window.sjPulse;
+  var react = pulseApi ? pulseApi.createPulse() : { level: 0, listen: 0, think: 0, speak: 0, idle: 1, energy: 0.12 };
   var reactT = 0;
-
-  function clamp01(value) {
-    return Math.max(0, Math.min(1, value));
-  }
-
-  function approach(current, target, dt, tau) {
-    var a = 1 - Math.exp(-dt / Math.max(0.05, tau));
-    return current + (target - current) * a;
-  }
 
   function sampleReact(time) {
     var dt = reactT ? Math.max(0.016, Math.min(0.2, time - reactT)) : 0.05;
     reactT = time;
     var data = window.sjData || {};
-    var voice = data.voice || {};
-    var state = voice.state || "off";
-    var enabled = !!voice.enabled;
-    var level = typeof voice.level === "number" ? clamp01(Math.sqrt(Math.max(0, voice.level))) : 0;
-    var busy = !!data.busy;
-    var partial = !!(data.partial && String(data.partial).replace(/\s+/g, "").length);
-    // A completed reply is retained for reading. Only new deltas should drive the orbit.
-    var speakOn = state === "speaking" || (busy && partial);
-    var thinkOn = !speakOn && (busy || state === "thinking");
-    var listenOn = enabled && state === "listening" && !thinkOn && !speakOn;
-    var idleOn = !listenOn && !thinkOn && !speakOn;
-    react.level = approach(react.level, listenOn ? level : speakOn ? Math.max(level, 0.26) : 0.1, dt, 0.16);
-    react.listen = approach(react.listen, listenOn ? 1 : 0, dt, 0.2);
-    react.think = approach(react.think, thinkOn ? 1 : 0, dt, 0.18);
-    react.speak = approach(react.speak, speakOn ? 1 : 0, dt, 0.18);
-    react.idle = approach(react.idle, idleOn ? 1 : 0, dt, 0.22);
+    if (pulseApi) {
+      pulseApi.samplePulse(react, data, dt);
+    }
     window.sjReact = {
       level: react.level,
       listen: react.listen,
       think: react.think,
       speak: react.speak,
-      idle: react.idle
+      idle: react.idle,
+      energy: react.energy
     };
     return react;
   }
 
   function energy() {
-    var data = window.sjData || {};
-    var voice = data.voice || {};
-    if (data.busy || voice.state === "thinking" || voice.state === "speaking") return 0.86;
-    if (typeof voice.level === "number") return Math.max(0.12, Math.min(1, voice.level));
-    return mode === 1 ? 0.7 : 0.12;
+    return typeof react.energy === "number" ? react.energy : 0.12;
   }
 
   function drawMaps(time) {
@@ -106,7 +82,8 @@
       return;
     }
     if (!orb) return;
-    orb.draw(time, pair[0], pair[1], energy(), sampleReact(time));
+    var pose = sampleReact(time);
+    orb.draw(time, pair[0], pair[1], energy(), pose);
     var c = halo.getContext("2d");
     c.clearRect(0, 0, 480, 480);
     c.drawImage(art, 0, 0, 480, 480);
@@ -137,8 +114,10 @@
         samples = 0;
       }
     }
-    var voiceState = ((window.sjData || {}).voice || {}).state || "off";
-    var idle = !((window.sjData && window.sjData.busy) || voiceState === "listening" || voiceState === "thinking" || voiceState === "speaking");
+    var voiceNow = (window.sjData || {}).voice || {};
+    var voiceState = voiceNow.state || "off";
+    var hearing = !!voiceNow.enabled && (voiceState === "waiting" || voiceState === "listening");
+    var idle = !((window.sjData && window.sjData.busy) || hearing || voiceState === "thinking" || voiceState === "speaking");
     var step = mode === 2 ? (drag ? 33 : 80) : idle ? 48 : 33;
     if (playing && !document.hidden && ms - last > step) {
       t += Math.min(0.2, (ms - last) / 1000);
@@ -186,6 +165,29 @@
     var run = window.render || render;
     return run(n, skin, t);
   }
+
+  // Keep native bounds and the HTML layout in sync, even on rapid key presses.
+  var changing = false;
+  var nextView = null;
+  window.sjSwitchView = async function (target) {
+    nextView = target;
+    if (changing) return;
+    changing = true;
+    try {
+      while (nextView !== null) {
+        var n = nextView;
+        nextView = null;
+        var bridge = window.pywebview && window.pywebview.api;
+        if ((mode === 3) !== (n === 3) && bridge && bridge.widget) {
+          var result = await bridge.widget(n === 3);
+          if (result && result.ok === false) continue;
+        }
+        await goto(n);
+      }
+    } finally {
+      changing = false;
+    }
+  };
 
   function bindEarth() {
     planet.addEventListener("pointerdown", function (event) {
@@ -253,8 +255,7 @@
     if (el.hasAttribute("data-color")) return gotoSkin(+el.dataset.color);
     if (el.hasAttribute("data-scene")) {
       var next = +el.dataset.scene;
-      if (next === 3 && window.pywebview && window.pywebview.api) window.pywebview.api.widget(true);
-      return goto(next);
+      return window.sjSwitchView(next);
     }
     if (el.hasAttribute("data-full")) {
       if (window.pywebview && window.pywebview.api && window.pywebview.api.window_action) {
@@ -270,14 +271,9 @@
 
   window.addEventListener("keydown", function (event) {
     if (event.key !== "Escape" && event.key !== "F11" && typing(event.target)) return;
-    if (event.key === "4") {
-      if (window.pywebview && window.pywebview.api) window.pywebview.api.widget(true);
-      goto(3);
+    if (/^[1-4]$/.test(event.key) && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      window.sjSwitchView(+event.key - 1);
       return;
-    }
-    if ("123".indexOf(event.key) >= 0) {
-      if (mode === 3 && window.pywebview && window.pywebview.api) window.pywebview.api.widget(false);
-      goto(+event.key - 1);
     }
     if (event.key.toLowerCase() === "t") {
       var nextSkin = (skin + 1) % 5;
@@ -291,10 +287,7 @@
     }
     if (event.key === "Escape") {
       if (window.sjCloseOverlay) window.sjCloseOverlay();
-      else {
-        if (mode === 3 && window.pywebview && window.pywebview.api) window.pywebview.api.widget(false);
-        goto(0);
-      }
+      else window.sjSwitchView(0);
     }
   });
 
